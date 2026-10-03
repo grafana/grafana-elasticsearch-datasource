@@ -3,6 +3,7 @@ module github.com/grafana/grafana-elasticsearch-datasource
 go 1.27.5
 
 require (
+	github.com/grafana/dataplane/sdata v0.0.10
 	github.com/grafana/dsconfig/schema v0.0.14
 	github.com/grafana/grafana-aws-sdk v1.5.8
 	github.com/grafana/grafana-plugin-sdk-go v0.303.3
@@ -69,7 +70,6 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grafana/authlib v0.0.0-20261207032310-3013ee7e3f94 // indirect
 	github.com/grafana/authlib/types v0.0.0-20261207032310-3013ee7e3f94 // indirect
-	github.com/grafana/dataplane/sdata v0.0.10 // indirect
 	github.com/grafana/dsconfig/dsconfig v0.0.13 // indirect
 	github.com/grafana/dskit v0.0.0-20260108123158-1a1acfb6ef2e // indirect
 	github.com/grafana/otel-profiling-go v0.7.0 // indirect
