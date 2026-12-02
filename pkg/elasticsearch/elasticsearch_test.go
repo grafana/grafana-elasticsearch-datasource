@@ -586,6 +586,15 @@ func TestIsAllowedResourcePath(t *testing.T) {
 		{name: "_msearch", path: "_msearch", allowed: true},
 		{name: "_mapping", path: "_mapping", allowed: true},
 		{name: "index/_mapping", path: "myindex/_mapping", allowed: true},
+		{name: "resolve all indices", path: "_resolve/index/*", allowed: true},
+		{name: "resolve index pattern", path: "_resolve/index/logs-*", allowed: true},
+		{name: "resolve with query string", path: "_resolve/index/*?expand_wildcards=all", allowed: true},
+		{name: "unrelated resolve endpoint", path: "_resolve/cluster/*", allowed: false},
+		{name: "resolve dot segment", path: "_resolve/index/./logs-*", allowed: false},
+		{name: "resolve traversal to cluster settings", path: "_resolve/index/../../_cluster/settings", allowed: false},
+		{name: "resolve traversal ending in an allowed suffix", path: "_resolve/index/../../../otherindex/_mapping", allowed: false},
+		{name: "resolve encoded traversal", path: "_resolve/index/%2e%2e/_cluster/settings", allowed: false},
+		{name: "bare dot segment", path: ".", allowed: false},
 		{name: "query string on an otherwise-allowed path", path: "myindex/_mapping?pretty=true", allowed: true},
 		{name: "unrelated path", path: "_cluster/settings", allowed: false},
 		{name: "dot segment", path: "myindex/./_mapping", allowed: false},
@@ -619,6 +628,10 @@ func TestIsAllowedMethod(t *testing.T) {
 		{name: "_field_caps via GET", path: "_field_caps", method: http.MethodGet, allowed: true},
 		{name: "_field_caps via POST", path: "_field_caps", method: http.MethodPost, allowed: false},
 		{name: "empty path via GET", path: "", method: http.MethodGet, allowed: true},
+		{name: "resolve indices via GET", path: "_resolve/index/*", method: http.MethodGet, allowed: true},
+		{name: "resolve indices via POST", path: "_resolve/index/*", method: http.MethodPost, allowed: false},
+		{name: "resolve indices via PUT", path: "_resolve/index/*", method: http.MethodPut, allowed: false},
+		{name: "resolve indices via DELETE", path: "_resolve/index/*", method: http.MethodDelete, allowed: false},
 	}
 
 	for _, test := range tt {
@@ -642,6 +655,10 @@ func Test_CallResource_rejectsDisallowedPathsAndMethods(t *testing.T) {
 		{name: "double-encoded traversal", path: "my%2findex/_mapping", method: http.MethodGet},
 		{name: "GET on _msearch", path: "_msearch", method: http.MethodGet},
 		{name: "unrelated cluster-settings path", path: "_cluster/settings", method: http.MethodGet},
+		{name: "resolve traversal to cluster settings", path: "_resolve/index/../../_cluster/settings", method: http.MethodGet},
+		{name: "resolve dot segment", path: "_resolve/index/./logs-*", method: http.MethodGet},
+		{name: "resolve double-encoded traversal", path: "_resolve/index/%2e%2e/_cluster/settings", method: http.MethodGet},
+		{name: "write to resolve indices", path: "_resolve/index/*", method: http.MethodPost},
 	}
 
 	for _, test := range tt {
@@ -687,6 +704,8 @@ func Test_CallResource_forwardsAllowedCalls(t *testing.T) {
 		{name: "GET _field_caps", path: "_field_caps", method: http.MethodGet},
 		{name: "POST _msearch", path: "_msearch", method: http.MethodPost},
 		{name: "GET empty path (db version)", path: "", method: http.MethodGet},
+		{name: "GET resolve indices", path: "_resolve/index/*", method: http.MethodGet},
+		{name: "GET resolve index pattern", path: "_resolve/index/logs-*", method: http.MethodGet},
 	}
 
 	for _, test := range tt {
