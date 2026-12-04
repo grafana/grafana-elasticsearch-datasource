@@ -69,7 +69,7 @@ type Client interface {
 	GetConfiguredFields() ConfiguredFields
 	ExecuteMultisearch(r *MultiSearchRequest) (*MultiSearchResponse, error)
 	MultiSearch() *MultiSearchRequestBuilder
-	ExecuteEsql(query string) (*EsqlResponse, error)
+	ExecuteEsql(query string, filter Filter) (*EsqlResponse, error)
 }
 
 // NewClient creates a new elasticsearch client
@@ -242,11 +242,12 @@ func (c *baseClientImpl) MultiSearch() *MultiSearchRequestBuilder {
 	return NewMultiSearchRequestBuilder()
 }
 
-func (c *baseClientImpl) ExecuteEsql(query string) (*EsqlResponse, error) {
+func (c *baseClientImpl) ExecuteEsql(query string, filter Filter) (*EsqlResponse, error) {
 	var err error
 
 	esqlRequest := EsqlRequest{
-		Query: query,
+		Query:  query,
+		Filter: filter,
 	}
 
 	payload, err := json.Marshal(esqlRequest)

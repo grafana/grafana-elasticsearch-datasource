@@ -437,7 +437,8 @@ func (a *PipelineAggregation) MarshalJSON() ([]byte, error) {
 
 // EsqlRequest represents an ES|QL query request
 type EsqlRequest struct {
-	Query string `json:"query"`
+	Query  string `json:"query"`
+	Filter Filter `json:"filter,omitempty"`
 }
 
 // EsqlColumn represents a column in ES|QL response
