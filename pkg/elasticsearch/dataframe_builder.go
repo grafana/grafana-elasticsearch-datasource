@@ -51,7 +51,12 @@ func processDocsToDataFrameFields(docs []map[string]interface{}, propNames []str
 			continue
 		}
 
-		propNameValue := findTheFirstNonNilDocValueForPropName(docs, propName)
+		// A typed field drops array cells, so a column with any array stays JSON. The message
+		// field stays a string because legacy logs frames take the first string field as the body.
+		var propNameValue interface{}
+		if propName == configuredFields.LogMessageField || !docsHoldArray(docs, propName) {
+			propNameValue = findTheFirstNonNilDocValueForPropName(docs, propName)
+		}
 		switch propNameValue.(type) {
 		// We are checking for default data types values (float64, int, bool, string)
 		// and default to json.RawMessage if we cannot find any of them
@@ -81,6 +86,15 @@ func processDocsToDataFrameFields(docs []map[string]interface{}, propNames []str
 	}
 
 	return allFields
+}
+
+func docsHoldArray(docs []map[string]interface{}, propName string) bool {
+	for _, doc := range docs {
+		if _, ok := doc[propName].([]interface{}); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // findTheFirstNonNilDocValueForPropName finds the first non-nil value for propName in docs.
