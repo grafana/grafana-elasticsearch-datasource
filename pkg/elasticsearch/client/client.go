@@ -306,7 +306,40 @@ func (c *baseClientImpl) ExecuteEsql(query string) (*EsqlResponse, error) {
 		return nil, backend.DownstreamError(fmt.Errorf("failed to decode ES|QL response: %w", err))
 	}
 
+	for _, value := range clientRes.Header.Values("Warning") {
+		esqlResponse.Warnings = append(esqlResponse.Warnings, parseWarningHeader(value))
+	}
+
 	return &esqlResponse, nil
+}
+
+// parseWarningHeader returns the warn-text of an RFC 7234 Warning header value
+// (`<code> <agent> "<text>" ["<date>"]`), or the raw value when it does not match.
+func parseWarningHeader(value string) string {
+	_, rest, ok := strings.Cut(value, " ")
+	if !ok {
+		return value
+	}
+	_, rest, ok = strings.Cut(rest, " ")
+	if !ok || !strings.HasPrefix(rest, `"`) {
+		return value
+	}
+
+	var text strings.Builder
+	for i := 1; i < len(rest); i++ {
+		switch rest[i] {
+		case '"':
+			return text.String()
+		case '\\':
+			i++
+			if i < len(rest) {
+				text.WriteByte(rest[i])
+			}
+		default:
+			text.WriteByte(rest[i])
+		}
+	}
+	return value
 }
 
 func isFeatureEnabled(ctx context.Context, feature string) bool {

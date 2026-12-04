@@ -3,11 +3,13 @@ package elasticsearch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
+	"github.com/grafana/grafana-plugin-sdk-go/data"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -2161,6 +2163,7 @@ type fakeClient struct {
 	builder             *es.MultiSearchRequestBuilder
 	multisearchRequests []*es.MultiSearchRequest
 	executedEsqlQuery   string
+	esqlResponse        *es.EsqlResponse
 }
 
 func TestExecuteElasticsearchDataQuery_EdgeCases(t *testing.T) {
@@ -2282,6 +2285,9 @@ func (c *fakeClient) MultiSearch() *es.MultiSearchRequestBuilder {
 
 func (c *fakeClient) ExecuteEsql(query string) (*es.EsqlResponse, error) {
 	c.executedEsqlQuery = query
+	if c.esqlResponse != nil {
+		return c.esqlResponse, nil
+	}
 	// Return empty response for tests that don't use ES|QL
 	return &es.EsqlResponse{}, nil
 }
@@ -2348,6 +2354,118 @@ func TestExecuteElasticsearchDataQuery_ReplacesEsqlIndexPlaceholder(t *testing.T
 	require.NoError(t, err)
 
 	require.Equal(t, "FROM logs-* | LIMIT 10", c.executedEsqlQuery)
+}
+
+func TestAddWarningNotices(t *testing.T) {
+	twentyOne := make([]string, 21)
+	for i := range twentyOne {
+		twentyOne[i] = fmt.Sprintf("warning %d", i)
+	}
+
+	tests := []struct {
+		name     string
+		warnings []string
+		want     []string
+	}{
+		{
+			name:     "under the cap",
+			warnings: []string{"a", "b"},
+			want:     []string{"a", "b"},
+		},
+		{
+			name:     "at the cap",
+			warnings: []string{"a", "b", "c", "d", "e"},
+			want:     []string{"a", "b", "c", "d", "e"},
+		},
+		{
+			name:     "over the cap",
+			warnings: twentyOne,
+			want:     []string{"warning 0", "warning 1", "warning 2", "warning 3", "warning 4", "16 more Elasticsearch warnings not shown"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			frames := []*data.Frame{data.NewFrame("A"), data.NewFrame("B")}
+			addWarningNotices(frames, tt.warnings)
+
+			for _, frame := range frames {
+				var got []string
+				for _, notice := range frame.Meta.Notices {
+					require.Equal(t, data.NoticeSeverityWarning, notice.Severity)
+					got = append(got, notice.Text)
+				}
+				require.Equal(t, tt.want, got)
+			}
+		})
+	}
+}
+
+func TestExecuteElasticsearchDataQuery_EsqlWarningsBecomeFrameNotices(t *testing.T) {
+	from := time.Date(2018, 5, 15, 17, 50, 0, 0, time.UTC)
+	to := time.Date(2018, 5, 15, 17, 55, 0, 0, time.UTC)
+	warnings := []string{
+		"No limit defined, adding default limit of [1000]",
+		"Line 1:35: evaluation of [TO_LONG(host)] failed, treating result as null. Only first 20 failures recorded.",
+	}
+	wantNotices := []data.Notice{
+		{Severity: data.NoticeSeverityWarning, Text: warnings[0]},
+		{Severity: data.NoticeSeverityWarning, Text: warnings[1]},
+	}
+
+	tests := []struct {
+		name       string
+		body       string
+		wantFrames int
+	}{
+		{
+			name:       "raw_data",
+			body:       `{"queryType": "esql", "query": "FROM logs", "metrics": [{"type": "raw_data", "id": "1"}]}`,
+			wantFrames: 1,
+		},
+		{
+			name:       "raw_document",
+			body:       `{"queryType": "esql", "query": "FROM logs", "metrics": [{"type": "raw_document", "id": "1"}]}`,
+			wantFrames: 1,
+		},
+		{
+			name:       "logs",
+			body:       `{"queryType": "esql", "query": "FROM logs", "metrics": [{"type": "logs", "id": "1"}]}`,
+			wantFrames: 1,
+		},
+		{
+			name:       "metrics with breakdown",
+			body:       `{"queryType": "esql", "query": "FROM logs | STATS c = COUNT(*) BY @timestamp, host", "metrics": [{"type": "count", "id": "1"}]}`,
+			wantFrames: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newFakeClient()
+			c.esqlResponse = &es.EsqlResponse{
+				Columns: []es.EsqlColumn{
+					{Name: "@timestamp", Type: "date"},
+					{Name: "host", Type: "keyword"},
+					{Name: "line", Type: "keyword"},
+					{Name: "c", Type: "long"},
+				},
+				Values: [][]any{
+					{"2018-05-15T17:51:00.000Z", "a", "first", json.Number("1")},
+					{"2018-05-15T17:52:00.000Z", "b", "second", json.Number("2")},
+				},
+				Warnings: warnings,
+			}
+
+			res, err := executeElasticsearchDataQuery(c, tt.body, from, to)
+			require.NoError(t, err)
+
+			frames := res.Responses["A"].Frames
+			require.Len(t, frames, tt.wantFrames)
+			for _, frame := range frames {
+				require.NotNil(t, frame.Meta)
+				require.Equal(t, wantNotices, frame.Meta.Notices)
+			}
+		})
+	}
 }
 
 func TestRawDSLQuery(t *testing.T) {

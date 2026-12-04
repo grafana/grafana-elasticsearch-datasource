@@ -12,6 +12,7 @@ import (
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
+	"github.com/grafana/grafana-plugin-sdk-go/data"
 
 	es "github.com/grafana/grafana-elasticsearch-datasource/pkg/elasticsearch/client"
 	"github.com/grafana/grafana-elasticsearch-datasource/pkg/elasticsearch/featureflags"
@@ -131,16 +132,43 @@ func (e *elasticsearchDataQuery) executeEsqlQuery(q *Query) (*backend.DataRespon
 	// the "code" editor type handles different metric types (logs, raw_data, raw_document, etc.)
 	configuredFields := e.client.GetConfiguredFields()
 
+	var res *backend.DataResponse
 	if isLogsQuery(q) {
-		return processEsqlLogsResponse(esqlRes, q, configuredFields, e.dataplaneEnabled)
+		res, err = processEsqlLogsResponse(esqlRes, q, configuredFields, e.dataplaneEnabled)
 	} else if isRawDocumentQuery(q) {
-		return processEsqlRawDocumentResponse(esqlRes, q)
+		res, err = processEsqlRawDocumentResponse(esqlRes, q)
 	} else if isRawDataQuery(q) {
-		return processEsqlRawDataResponse(esqlRes, q)
+		res, err = processEsqlRawDataResponse(esqlRes, q)
 	} else {
 		// Metrics queries should return time series frames so they are compatible
 		// with the same frontend flows as regular/raw DSL metrics queries.
-		return processEsqlMetricsResponse(esqlRes, q)
+		res, err = processEsqlMetricsResponse(esqlRes, q)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	addWarningNotices(res.Frames, esqlRes.Warnings)
+	return res, nil
+}
+
+const maxWarningNotices = 5
+
+func addWarningNotices(frames []*data.Frame, warnings []string) {
+	if len(warnings) == 0 {
+		return
+	}
+	texts := warnings
+	if len(warnings) > maxWarningNotices {
+		texts = append(warnings[:maxWarningNotices:maxWarningNotices], fmt.Sprintf("%d more Elasticsearch warnings not shown", len(warnings)-maxWarningNotices))
+	}
+	for _, frame := range frames {
+		if frame.Meta == nil {
+			frame.Meta = &data.FrameMeta{}
+		}
+		for _, text := range texts {
+			frame.Meta.Notices = append(frame.Meta.Notices, data.Notice{Severity: data.NoticeSeverityWarning, Text: text})
+		}
 	}
 }
 
