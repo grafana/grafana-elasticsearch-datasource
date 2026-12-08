@@ -92,7 +92,6 @@
   },
   "packageManager": "npm@12.2.2",
   "overrides": {
-    "@tanstack/react-virtual": "3.10.9",
     "basic-ftp": "^6.2.1"
   }
 }
