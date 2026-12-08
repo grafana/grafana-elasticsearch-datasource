@@ -6,6 +6,11 @@
       "description": "Use chore(deps) for all updates so release-please keeps dependency bumps out of the changelog",
       "matchPackageNames": ["*"],
       "semanticCommitType": "chore"
+    },
+    {
+      "description": "Keep @tanstack/react-virtual on the 3.10.9 override: 3.14.x stops @grafana/ui Combobox and Select rendering options in jsdom, which breaks 12 unit tests",
+      "matchPackageNames": ["@tanstack/react-virtual"],
+      "enabled": false
     }
   ],
   "vulnerabilityAlerts": {
