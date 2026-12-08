@@ -12,13 +12,6 @@ HTMLCanvasElement.prototype.getContext = () => ({
   font: '',
 });
 
-// jsdom has no layout, so clientWidth/clientHeight are always 0. Recent @tanstack/virtual-core
-// versions size the Combobox/Select menu from the scroll element's clientWidth/clientHeight
-// (3.10 used the ResizeObserver entry below), so with a 0x0 viewport they render no options.
-// Report the same 500x500 size as the ResizeObserver mock.
-Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 500 });
-Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 500 });
-
 // The following mocks are copied from @grafana/plugin-configs jest/jest-setup.js
 // (not published to npm, only available in the grafana monorepo).
 
