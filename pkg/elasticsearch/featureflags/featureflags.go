@@ -15,15 +15,17 @@
 // GOFF relay proxy or GF_PLUGIN_ELASTICSEARCH_OFREP_URL and derives the tenant
 // itself.
 //
-// Evaluation fails closed: with no previous answer, any transport or
-// evaluation error yields false. A failed refresh keeps the previous answer
-// only for a GENERAL error (transport errors and HTTP 401, 403, 429 and 5xx),
-// so a flag removed from the endpoint turns off at the next refresh.
-// An error result expires after the TTL or one minute, whichever is shorter.
-// Results are cached per flag, endpoint and tenant, so a query pays at most one
-// OFREP round trip per flag, endpoint, tenant, and TTL window. That round trip
-// runs on the query path, bounded by dialTimeout for name resolution and
-// connect and by requestTimeout overall.
+// Evaluation fails closed. A flag is false after any error other than a
+// general one, so a flag removed from the endpoint turns off at the next
+// refresh. A general error (transport, timeout, 401, 403, 429 or 5xx) keeps
+// the last answer until maxStale after it expired, and is false when there is
+// none. An error result expires after the TTL or one minute, whichever is
+// shorter. Results are cached per flag, endpoint and tenant and refreshed in
+// the background, at most once per TTL window. A query waits only when its key
+// holds no answer, or one past maxStale after it expired. It gets the refreshed
+// answer, or false if its context ends first.
+// Each refresh is bounded by dialTimeout for name resolution and connect and
+// by requestTimeout overall.
 package featureflags
 
 import (
@@ -42,7 +44,6 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/config"
 	"github.com/open-feature/go-sdk-contrib/providers/ofrep"
 	"github.com/open-feature/go-sdk/openfeature"
-	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -66,13 +67,17 @@ const (
 	// dialTimeout bounds name resolution and connect separately. Where the
 	// default in-cluster host is unreachable by design (OSS, self-managed),
 	// some resolvers take the whole requestTimeout to fail it (for example
-	// ones routing .local to mDNS), and that wait would land on the first
-	// query of every TTL window.
+	// ones routing .local to mDNS), and that wait would hold every refresh and
+	// each key's first query.
 	dialTimeout = time.Second
 
 	// defaultCacheTTL matches the interval at which the relay proxy reloads
 	// flag definitions. It applies when the host gives no caching advice.
 	defaultCacheTTL = time.Minute
+
+	// maxStale bounds how long general errors keep an answer after it expires,
+	// so a flag turned off during an outage takes effect within TTL plus maxStale.
+	maxStale = 10 * time.Minute
 
 	// tenantIDMetadataKey is the gRPC metadata key carrying the tenant
 	// identifier on multi-tenant requests (the bare numeric stack id), the
@@ -90,18 +95,19 @@ type Client struct {
 	// explicitURL records that fallbackURL was named by a caller or an
 	// operator rather than defaulted, so a failure to reach it is noteworthy.
 	explicitURL bool
-	group       singleflight.Group
 
-	providersMu sync.Mutex
-	providers   map[string]openfeature.FeatureProvider
-
-	cacheMu sync.RWMutex
-	cache   map[string]cacheEntry
+	mu         sync.Mutex
+	providers  map[string]openfeature.FeatureProvider
+	cache      map[string]cacheEntry
+	refreshing map[string]chan struct{}
+	refreshes  sync.WaitGroup
 }
 
 type cacheEntry struct {
 	value   bool
 	expires time.Time
+	// staleUntil is zero for an entry that holds no answer.
+	staleUntil time.Time
 }
 
 type target struct {
@@ -123,6 +129,7 @@ func NewClient(fallbackURL string) *Client {
 		explicitURL: true,
 		providers:   map[string]openfeature.FeatureProvider{},
 		cache:       map[string]cacheEntry{},
+		refreshing:  map[string]chan struct{}{},
 	}
 }
 
@@ -141,23 +148,21 @@ func newDefaultClient() *Client {
 	return c
 }
 
-// IsEnabled evaluates flag against the process-wide default client. It returns false on any error.
+// IsEnabled evaluates flag with the process-wide default client, returning false when ctx ends before the first
+// answer and after an error that keeps no earlier answer.
 func IsEnabled(ctx context.Context, flag string) bool {
 	return defaultClient().IsEnabled(ctx, flag)
 }
 
-// IsEnabled evaluates flag for the tenant of ctx, returning false on any error
-// when no previous answer exists. Concurrent lookups for the same flag,
-// endpoint and tenant are collapsed into one request, which does not inherit
-// ctx's cancellation because its result is shared with every caller in the window.
+// IsEnabled returns the cached answer for flag and the tenant of ctx, starting one background refresh when it is
+// missing or expired. With no answer, or one past its stale limit, it waits and returns false if ctx ends first.
 func (c *Client) IsEnabled(ctx context.Context, flag string) bool {
 	t := c.target(ctx)
-	key := cacheKey(flag, t)
-	if entry, fresh := c.cached(key); fresh {
+	entry, hit := c.cached(ctx, cacheKey(flag, t), flag, t)
+	if hit {
 		evaluationsTotal.WithLabelValues(flag, outcomeHit).Inc()
-		return entry.value
 	}
-	return c.evaluate(ctx, key, flag, t).value
+	return entry.value
 }
 
 // target uses the host's advertised endpoint when the plugin can use it, else the fallback URL.
@@ -187,60 +192,83 @@ func advertisedEndpoint(ctx context.Context, logger log.Logger) (config.OpenFeat
 	return of, of.ProviderType == "ofrep"
 }
 
-func (c *Client) cached(key string) (cacheEntry, bool) {
-	c.cacheMu.RLock()
-	defer c.cacheMu.RUnlock()
+// cached returns the entry for key and whether it was already cached, starting one refresh when the entry is missing
+// or expired. With no entry, or an answer past its stale limit, it waits for that refresh until ctx is done.
+func (c *Client) cached(ctx context.Context, key, flag string, t target) (cacheEntry, bool) {
+	c.mu.Lock()
+	now := time.Now()
 	entry, ok := c.cache[key]
-	return entry, ok && time.Now().Before(entry.expires)
-}
-
-// evaluate runs one OFREP request per key at a time and caches its answer for the target's TTL.
-// A failed request caches false, or the previous answer after a GENERAL error, for at most defaultCacheTTL.
-func (c *Client) evaluate(ctx context.Context, key, flag string, t target) cacheEntry {
-	v, _, _ := c.group.Do(key, func() (any, error) {
-		previous, fresh := c.cached(key)
-		if fresh {
-			evaluationsTotal.WithLabelValues(flag, outcomeHit).Inc()
-			return previous, nil
-		}
-
+	done, refreshing := c.refreshing[key]
+	if (!ok || !now.Before(entry.expires)) && !refreshing {
+		done = make(chan struct{})
+		c.refreshing[key] = done
 		// A query canceled mid-evaluation must not cache a spurious failure
 		// for the tenant's whole TTL window, so the request runs detached from
 		// the caller's cancellation. The request timeout still bounds it.
 		detached := context.WithoutCancel(ctx)
-		start := time.Now()
-		detail := c.provider(t.url).BooleanEvaluation(detached, flag, false, t.evalCtx)
-		requestDurationSeconds.WithLabelValues(flag).Observe(time.Since(start).Seconds())
+		c.refreshes.Go(func() { c.refresh(detached, key, flag, t) })
+	}
+	c.mu.Unlock()
+	if ok && (entry.staleUntil.IsZero() || now.Before(entry.staleUntil)) {
+		return entry, true
+	}
 
-		entry := cacheEntry{value: detail.Value}
-		ttl := t.ttl
-		outcome := outcomeMiss
-		if detail.Reason == openfeature.ErrorReason {
-			outcome = outcomeError
-			logFailure := c.logger.FromContext(ctx).Warn
-			if t.routine {
-				logFailure = c.logger.FromContext(ctx).Debug
-			}
-			logFailure("Feature flag evaluation failed", "flag", flag, "error", detail.ResolutionError.Error())
-			if detail.ResolutionDetail().ErrorCode == openfeature.GeneralCode {
-				entry.value = previous.value
-			}
-			ttl = min(ttl, defaultCacheTTL)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return cacheEntry{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cache[key], false
+}
+
+// refresh caches the OFREP answer for the target's TTL. A general error keeps the previous answer until maxStale after
+// it expired, other errors cache false, and both retry after at most defaultCacheTTL.
+func (c *Client) refresh(ctx context.Context, key, flag string, t target) {
+	start := time.Now()
+	detail := c.provider(t.url).BooleanEvaluation(ctx, flag, false, t.evalCtx)
+	requestDurationSeconds.WithLabelValues(flag).Observe(time.Since(start).Seconds())
+
+	failed := detail.Reason == openfeature.ErrorReason
+	ttl := t.ttl
+	outcome := outcomeMiss
+	if failed {
+		outcome = outcomeError
+		logFailure := c.logger.FromContext(ctx).Warn
+		if t.routine {
+			logFailure = c.logger.FromContext(ctx).Debug
 		}
-		entry.expires = time.Now().Add(ttl)
-		evaluationsTotal.WithLabelValues(flag, outcome).Inc()
+		logFailure("Feature flag evaluation failed", "flag", flag, "error", detail.ResolutionError.Error())
+	}
+	evaluationsTotal.WithLabelValues(flag, outcome).Inc()
 
-		c.cacheMu.Lock()
-		c.cache[key] = entry
-		c.cacheMu.Unlock()
-		return entry, nil
-	})
-	return v.(cacheEntry)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	previous := c.cache[key]
+	var entry cacheEntry
+	switch {
+	case !failed:
+		entry = cacheEntry{value: detail.Value, expires: now.Add(ttl)}
+		entry.staleUntil = entry.expires.Add(maxStale)
+	case detail.ResolutionDetail().ErrorCode == openfeature.GeneralCode && now.Before(previous.staleUntil):
+		entry = previous
+		entry.expires = now.Add(min(ttl, defaultCacheTTL))
+		if previous.staleUntil.Before(entry.expires) {
+			entry.expires = previous.staleUntil
+		}
+	default:
+		entry = cacheEntry{expires: now.Add(min(ttl, defaultCacheTTL))}
+	}
+	c.cache[key] = entry
+	close(c.refreshing[key])
+	delete(c.refreshing, key)
 }
 
 func (c *Client) provider(endpoint string) openfeature.FeatureProvider {
-	c.providersMu.Lock()
-	defer c.providersMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	p, ok := c.providers[endpoint]
 	if !ok {
 		// The provider ignores WithTimeout once a client is supplied, so the client carries the bound.

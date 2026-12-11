@@ -5,9 +5,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// Outcome labels for evaluationsTotal. Singleflight followers that piggyback
-// on an in-flight request increment none of them, so hit counts cache reads
-// and miss and error count actual OFREP requests.
+// Queries count hit for any cached answer, fresh or expired, and refreshes count
+// miss or error, one for each OFREP request.
 const (
 	outcomeHit   = "hit"
 	outcomeMiss  = "miss"
@@ -21,10 +20,8 @@ var (
 		Help:      "Feature flag evaluations by flag and outcome (hit, miss, error)",
 	}, []string{"flag", "outcome"})
 
-	// requestDurationSeconds is observed on the cache-miss path only; a cache
-	// hit performs no I/O. This is the latency a query pays once per flag and
-	// tenant per cache TTL window. The top bucket matches requestTimeout so a
-	// timed-out request is distinguishable from a slow success.
+	// requestDurationSeconds has its top bucket at requestTimeout so a timed-out
+	// request is distinguishable from a slow success.
 	requestDurationSeconds = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: "grafana",
 		Name:      "elasticsearch_plugin_feature_flag_request_duration_seconds",

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,6 +52,87 @@ func disabledResponse(flag string) map[string]any {
 	}
 }
 
+// isEnabledAfterRefresh starts a refresh, waits for it, and returns the refreshed answer.
+func isEnabledAfterRefresh(ctx context.Context, c *Client, flag string) bool {
+	c.IsEnabled(ctx, flag)
+	c.refreshes.Wait()
+	return c.IsEnabled(ctx, flag)
+}
+
+func expireEntries(c *Client) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.cache {
+		e.expires = time.Time{}
+		c.cache[k] = e
+	}
+}
+
+// ageEntries moves every entry's expiry and stale limit d into the past.
+func ageEntries(c *Client, d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.cache {
+		e.expires = e.expires.Add(-d)
+		if !e.staleUntil.IsZero() {
+			e.staleUntil = e.staleUntil.Add(-d)
+		}
+		c.cache[k] = e
+	}
+}
+
+func refreshInFlight(ctx context.Context, c *Client, flag string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.refreshing[cacheKey(flag, c.target(ctx))]
+	return ok
+}
+
+// holdableServer answers LogsDataplane evaluations with enabledResponse, or
+// FLAG_NOT_FOUND while missing is set, and waits to answer while held.
+type holdableServer struct {
+	*httptest.Server
+	requests atomic.Int64
+	missing  atomic.Bool
+	held     atomic.Pointer[chan struct{}]
+}
+
+func newHoldableServer(t *testing.T) *holdableServer {
+	t.Helper()
+	s := &holdableServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.requests.Add(1)
+		if ch := s.held.Load(); ch != nil {
+			<-*ch
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if s.missing.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{"key": LogsDataplane, "errorCode": "FLAG_NOT_FOUND"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(enabledResponse(LogsDataplane))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// hold makes the server wait to answer until release is called.
+func (s *holdableServer) hold(t *testing.T) (release func()) {
+	t.Helper()
+	ch := make(chan struct{})
+	s.held.Store(&ch)
+	release = sync.OnceFunc(func() { close(ch) })
+	t.Cleanup(release)
+	return release
+}
+
+func cachedEntry(ctx context.Context, c *Client, flag string) cacheEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cache[cacheKey(flag, c.target(ctx))]
+}
+
 func TestClientIsEnabled(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -90,8 +172,7 @@ func TestClientIsEnabled(t *testing.T) {
 			server := httptest.NewServer(ofrepHandler(t, tt.status, tt.body, &requests))
 			t.Cleanup(server.Close)
 
-			client := NewClient(server.URL)
-			require.Equal(t, tt.expected, client.IsEnabled(context.Background(), LogsDataplane))
+			require.Equal(t, tt.expected, isEnabledAfterRefresh(context.Background(), NewClient(server.URL), LogsDataplane))
 		})
 	}
 }
@@ -100,8 +181,7 @@ func TestClientIsEnabledUnreachableFailsClosed(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	server.Close()
 
-	client := NewClient(server.URL)
-	require.False(t, client.IsEnabled(context.Background(), LogsDataplane))
+	require.False(t, isEnabledAfterRefresh(context.Background(), NewClient(server.URL), LogsDataplane))
 }
 
 func TestClientCachesEvaluations(t *testing.T) {
@@ -121,26 +201,89 @@ func TestClientCachesEvaluations(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			client := NewClient(server.URL)
-			first := client.IsEnabled(context.Background(), LogsDataplane)
-			second := client.IsEnabled(context.Background(), LogsDataplane)
+			first := isEnabledAfterRefresh(context.Background(), client, LogsDataplane)
+			second := isEnabledAfterRefresh(context.Background(), client, LogsDataplane)
 			require.Equal(t, first, second)
 			require.Equal(t, int64(1), requests.Load())
 		})
 	}
 }
 
+func TestClientFirstQueryWaitsForAnswer(t *testing.T) {
+	server := newHoldableServer(t)
+
+	require.True(t, NewClient(server.URL).IsEnabled(context.Background(), LogsDataplane))
+	require.Equal(t, int64(1), server.requests.Load())
+}
+
 func TestClientCanceledCallerDoesNotPoisonCache(t *testing.T) {
-	var requests atomic.Int64
-	server := httptest.NewServer(ofrepHandler(t, http.StatusOK, enabledResponse(LogsDataplane), &requests))
-	t.Cleanup(server.Close)
-
+	server := newHoldableServer(t)
+	release := server.hold(t)
 	canceled, cancel := context.WithCancelCause(context.Background())
-	cancel(errors.New("caller abandoned the query"))
-
 	client := NewClient(server.URL)
-	require.True(t, client.IsEnabled(canceled, LogsDataplane))
+
+	var query sync.WaitGroup
+	got := true
+	query.Go(func() { got = client.IsEnabled(canceled, LogsDataplane) })
+	require.Eventually(t, func() bool { return server.requests.Load() == 1 }, time.Second, time.Millisecond)
+	cancel(errors.New("caller abandoned the query"))
+	query.Wait()
+	require.False(t, got)
+
+	release()
+	client.refreshes.Wait()
 	require.True(t, client.IsEnabled(context.Background(), LogsDataplane))
-	require.Equal(t, int64(1), requests.Load())
+	require.Equal(t, int64(1), server.requests.Load())
+}
+
+func TestClientFailedFirstRefreshDoesNotWait(t *testing.T) {
+	server := newHoldableServer(t)
+	server.missing.Store(true)
+	ctx := context.Background()
+	client := NewClient(server.URL)
+	require.False(t, client.IsEnabled(ctx, LogsDataplane))
+
+	server.missing.Store(false)
+	release := server.hold(t)
+	expireEntries(client)
+	require.False(t, client.IsEnabled(ctx, LogsDataplane))
+	require.True(t, refreshInFlight(ctx, client, LogsDataplane), "the query returned before the refresh finished")
+
+	release()
+	client.refreshes.Wait()
+	require.True(t, client.IsEnabled(ctx, LogsDataplane))
+}
+
+func TestClientDoesNotServeAnswerPastStaleLimit(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("while its refresh is held", func(t *testing.T) {
+		server := newHoldableServer(t)
+		client := NewClient(server.URL)
+		require.True(t, client.IsEnabled(ctx, LogsDataplane))
+
+		release := server.hold(t)
+		expireEntries(client)
+		require.True(t, client.IsEnabled(ctx, LogsDataplane), "inside the stale limit")
+		ageEntries(client, defaultCacheTTL+maxStale)
+		ended, end := context.WithCancelCause(ctx)
+		end(errors.New("query ended"))
+		require.False(t, client.IsEnabled(ended, LogsDataplane), "past the stale limit")
+
+		release()
+		client.refreshes.Wait()
+		require.True(t, client.IsEnabled(ctx, LogsDataplane))
+	})
+
+	t.Run("after no queries for longer than the stale limit", func(t *testing.T) {
+		server := newHoldableServer(t)
+		client := NewClient(server.URL)
+		require.True(t, client.IsEnabled(ctx, LogsDataplane))
+
+		server.missing.Store(true)
+		ageEntries(client, defaultCacheTTL+maxStale)
+		require.False(t, client.IsEnabled(ctx, LogsDataplane))
+	})
 }
 
 func TestClientCachesPerTenant(t *testing.T) {
@@ -152,9 +295,9 @@ func TestClientCachesPerTenant(t *testing.T) {
 	ctxA := metadata.NewIncomingContext(context.Background(), metadata.Pairs(tenantIDMetadataKey, "stacks-111"))
 	ctxB := metadata.NewIncomingContext(context.Background(), metadata.Pairs(tenantIDMetadataKey, "stacks-222"))
 
-	client.IsEnabled(ctxA, LogsDataplane)
-	client.IsEnabled(ctxB, LogsDataplane)
-	client.IsEnabled(ctxA, LogsDataplane)
+	isEnabledAfterRefresh(ctxA, client, LogsDataplane)
+	isEnabledAfterRefresh(ctxB, client, LogsDataplane)
+	isEnabledAfterRefresh(ctxA, client, LogsDataplane)
 	require.Equal(t, int64(2), requests.Load())
 }
 
@@ -249,7 +392,7 @@ func TestEvaluationRequestCarriesContext(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(tenantIDMetadataKey, "42"))
-	require.True(t, NewClient(server.URL).IsEnabled(ctx, LogsDataplane))
+	require.True(t, isEnabledAfterRefresh(ctx, NewClient(server.URL), LogsDataplane))
 
 	evalCtx, ok := captured["context"].(map[string]any)
 	require.True(t, ok, "request body should carry an evaluation context, got %v", captured)
@@ -357,9 +500,7 @@ func TestClientEvaluationMetrics(t *testing.T) {
 			hitBefore := testutil.ToFloat64(evaluationsTotal.WithLabelValues(tt.flag, outcomeHit))
 			samplesBefore := histogramSampleCount(t, tt.flag)
 
-			client := NewClient(server.URL)
-			client.IsEnabled(context.Background(), tt.flag)
-			client.IsEnabled(context.Background(), tt.flag)
+			isEnabledAfterRefresh(context.Background(), NewClient(server.URL), tt.flag)
 
 			require.Equal(t, float64(1), testutil.ToFloat64(evaluationsTotal.WithLabelValues(tt.flag, tt.wantOutcome))-outcomeBefore)
 			require.Equal(t, float64(1), testutil.ToFloat64(evaluationsTotal.WithLabelValues(tt.flag, outcomeHit))-hitBefore)
@@ -377,29 +518,34 @@ func histogramSampleCount(t *testing.T, flag string) uint64 {
 	return m.GetHistogram().GetSampleCount()
 }
 
-func TestClientCollapsesConcurrentLookups(t *testing.T) {
-	var requests atomic.Int64
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		require.NoError(t, json.NewEncoder(w).Encode(enabledResponse(LogsDataplane)))
-	}))
-	t.Cleanup(server.Close)
-
+func TestClientStartsOneRefreshPerKey(t *testing.T) {
+	server := newHoldableServer(t)
 	client := NewClient(server.URL)
-	const callers = 8
-	results := make(chan bool, callers)
-	for i := 0; i < callers; i++ {
-		go func() { results <- client.IsEnabled(context.Background(), LogsDataplane) }()
-	}
-	// Hold the leader's request open until every caller has started, so the
-	// followers join the in-flight request rather than a warm cache.
-	require.Eventually(t, func() bool { return requests.Load() == 1 }, time.Second, time.Millisecond)
-	close(release)
-	for i := 0; i < callers; i++ {
-		require.True(t, <-results)
-	}
-	require.Equal(t, int64(1), requests.Load())
+	ctx := context.Background()
+
+	t.Run("concurrent first queries share the first answer", func(t *testing.T) {
+		release := server.hold(t)
+		var queries sync.WaitGroup
+		results := make([]bool, 8)
+		for i := range results {
+			queries.Go(func() { results[i] = client.IsEnabled(ctx, LogsDataplane) })
+		}
+		require.Eventually(t, func() bool { return server.requests.Load() == 1 }, time.Second, time.Millisecond)
+		release()
+		queries.Wait()
+		require.Equal(t, []bool{true, true, true, true, true, true, true, true}, results)
+		require.Equal(t, int64(1), server.requests.Load())
+	})
+
+	t.Run("the expired answer while its refresh waits", func(t *testing.T) {
+		release := server.hold(t)
+		expireEntries(client)
+		for range 8 {
+			require.True(t, client.IsEnabled(ctx, LogsDataplane))
+		}
+		require.True(t, refreshInFlight(ctx, client, LogsDataplane), "the queries returned before the refresh finished")
+		release()
+		client.refreshes.Wait()
+		require.Equal(t, int64(2), server.requests.Load())
+	})
 }
