@@ -116,7 +116,7 @@ func (e *elasticsearchDataQuery) executeEsqlQuery(q *Query) (*backend.DataRespon
 		return nil, backend.DownstreamError(fmt.Errorf("ES|QL query is empty"))
 	}
 
-	query, err := e.resolveEsqlIndexPlaceholder(q.RawQuery, q.Index)
+	query, err := e.resolveEsqlIndexPlaceholder(interpolateEsqlTimeVariables(q.RawQuery, q.TimeRange), q.Index)
 	if err != nil {
 		return nil, backend.DownstreamError(fmt.Errorf("failed to interpolate macros in ES|QL query: %w", err))
 	}
