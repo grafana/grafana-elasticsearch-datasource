@@ -450,4 +450,6 @@ type EsqlColumn struct {
 type EsqlResponse struct {
 	Columns []EsqlColumn `json:"columns"`
 	Values  [][]any      `json:"values"`
+	// Warnings holds the warn-text of each Warning response header.
+	Warnings []string `json:"-"`
 }

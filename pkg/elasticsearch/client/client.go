@@ -306,7 +306,67 @@ func (c *baseClientImpl) ExecuteEsql(query string) (*EsqlResponse, error) {
 		return nil, backend.DownstreamError(fmt.Errorf("failed to decode ES|QL response: %w", err))
 	}
 
+	for _, value := range clientRes.Header.Values("Warning") {
+		for _, warning := range splitWarningHeader(value) {
+			esqlResponse.Warnings = append(esqlResponse.Warnings, parseWarningHeader(warning))
+		}
+	}
+
 	return &esqlResponse, nil
+}
+
+// splitWarningHeader splits a Warning header value at the commas outside quoted strings, because a proxy
+// can combine repeated Warning headers into one comma-separated list (RFC 7230 section 3.2.2).
+func splitWarningHeader(value string) []string {
+	var warnings []string
+	add := func(warning string) {
+		if warning = strings.TrimSpace(warning); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	start, quoted := 0, false
+	for i := 0; i < len(value); i++ {
+		switch {
+		case quoted && value[i] == '\\':
+			i++
+		case value[i] == '"':
+			quoted = !quoted
+		case !quoted && value[i] == ',':
+			add(value[start:i])
+			start = i + 1
+		}
+	}
+	add(value[start:])
+	return warnings
+}
+
+// parseWarningHeader returns the warn-text of an RFC 7234 Warning header value
+// (`<code> <agent> "<text>" ["<date>"]`), or the raw value when it does not match.
+func parseWarningHeader(value string) string {
+	_, rest, ok := strings.Cut(value, " ")
+	if !ok {
+		return value
+	}
+	_, rest, ok = strings.Cut(rest, " ")
+	if !ok || !strings.HasPrefix(rest, `"`) {
+		return value
+	}
+
+	var text strings.Builder
+	for i := 1; i < len(rest); i++ {
+		switch rest[i] {
+		case '"':
+			return text.String()
+		case '\\':
+			i++
+			if i < len(rest) {
+				text.WriteByte(rest[i])
+			}
+		default:
+			text.WriteByte(rest[i])
+		}
+	}
+	return value
 }
 
 func isFeatureEnabled(ctx context.Context, feature string) bool {
