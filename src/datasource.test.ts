@@ -20,6 +20,10 @@ import { ElasticsearchDataQuery, Filters } from './dataquery.gen';
 import { ElasticDatasource, REF_ID_STARTER_LOG_VOLUME, attachLevelLabelToVolumeFrame } from './datasource';
 import { createElasticDatasource, createElasticQuery, mockResponseFrames } from './mocks';
 
+// The ES|QL pretty-printer's line wrapping changes between @elastic/esql releases, so compare
+// printed queries with whitespace collapsed rather than against one exact layout.
+const oneLine = (query?: string) => query?.replace(/\s+/g, ' ');
+
 const originalConsoleError = console.error;
 jest.mock('@grafana/runtime', () => ({
   ...jest.requireActual('@grafana/runtime'),
@@ -434,7 +438,7 @@ describe('ElasticDatasource', () => {
             [{ refId: 'A', queryType: 'esql', query: 'FROM logs | LIMIT 10' }],
             {}
           )[0];
-          expect(interpolated.query).toContain('WHERE @timestamp >=');
+          expect(oneLine(interpolated.query)).toContain('WHERE @timestamp >=');
           expect(interpolated.query).toContain('LIMIT 10');
         });
       });
@@ -639,10 +643,7 @@ describe('ElasticDatasource', () => {
 
     it('preserves existing labels on the Value field', () => {
       const result = attachLevelLabelToVolumeFrame(
-        frame('warn', [
-          { name: 'Time' },
-          { name: 'Value', labels: { service: 'api' } },
-        ])
+        frame('warn', [{ name: 'Time' }, { name: 'Value', labels: { service: 'api' } }])
       );
       const value = result.fields.find((f) => f.name === 'Value');
       expect(value?.labels).toEqual({ service: 'api', level: 'warn' });
@@ -1812,7 +1813,9 @@ describe('ElasticDatasource', () => {
         { refId: 'A', query: 'FROM test-index | LIMIT 10', queryType: 'esql' },
         {}
       );
-      expect(result.query).toMatch(/FROM test-index[\s|]+WHERE @timestamp >=.*AND @timestamp <=[\s\S]*LIMIT 10/s);
+      expect(oneLine(result.query)).toMatch(
+        /FROM test-index[\s|]+WHERE @timestamp >=.*AND @timestamp <=[\s\S]*LIMIT 10/s
+      );
     });
 
     it('should insert time filter after FROM when WHERE exists on a different field', () => {
@@ -1821,7 +1824,7 @@ describe('ElasticDatasource', () => {
         { refId: 'A', query: 'FROM test-index | WHERE status == 200 | LIMIT 10', queryType: 'esql' },
         {}
       );
-      expect(result.query).toMatch(/FROM test-index[\s\S]*WHERE @timestamp >=[\s\S]*WHERE status == 200/s);
+      expect(oneLine(result.query)).toMatch(/FROM test-index[\s\S]*WHERE @timestamp >=[\s\S]*WHERE status == 200/s);
     });
 
     it('should NOT add time filter when WHERE clause references the time field', () => {
@@ -1841,7 +1844,7 @@ describe('ElasticDatasource', () => {
     it('should append time filter when query has only FROM and no pipe commands', () => {
       const testDs = createDsWithTimeRange();
       const result = testDs.applyTemplateVariables({ refId: 'A', query: 'FROM test-index', queryType: 'esql' }, {});
-      expect(result.query).toContain('WHERE @timestamp >=');
+      expect(oneLine(result.query)).toContain('WHERE @timestamp >=');
     });
 
     it('should insert time filter right after TS command', () => {
@@ -1855,7 +1858,7 @@ describe('ElasticDatasource', () => {
         },
         {}
       );
-      expect(result.query).toMatch(/TS metrics-generic.otel-default[\s\S]*WHERE @timestamp >=[\s\S]*STATS/s);
+      expect(oneLine(result.query)).toMatch(/TS metrics-generic.otel-default[\s\S]*WHERE @timestamp >=[\s\S]*STATS/s);
     });
 
     it('should NOT add time filter to TS query when WHERE on time field already exists', () => {
@@ -1877,7 +1880,7 @@ describe('ElasticDatasource', () => {
       const query = 'FROM test-index /* my comment */ | LIMIT 10';
       const result = testDs.applyTemplateVariables({ refId: 'A', query, queryType: 'esql' }, {});
       expect(result.query).toContain('/* my comment */');
-      expect(result.query).toContain('WHERE @timestamp >=');
+      expect(oneLine(result.query)).toContain('WHERE @timestamp >=');
     });
 
     it('should add time filter when a template variable sits in a bare (non-string) token', () => {
@@ -1893,8 +1896,8 @@ describe('ElasticDatasource', () => {
         },
         {}
       );
-      expect(result.query).toContain('WHERE @timestamp >=');
-      expect(result.query).toContain('AND @timestamp <=');
+      expect(oneLine(result.query)).toContain('WHERE @timestamp >=');
+      expect(oneLine(result.query)).toContain('AND @timestamp <=');
       // the variable was still substituted correctly
       expect(result.query).toContain('BUCKET(@timestamp, 30s)');
     });
@@ -1911,7 +1914,6 @@ describe('ElasticDatasource', () => {
       const result = testDs.applyTemplateVariables({ refId: 'A', query: input, queryType: 'esql' }, {});
       expect(result.query).toBe(input);
     });
-
 
     it('should contain the time macro placeholders before templateSrv resolves them', () => {
       const instanceSettings = {
