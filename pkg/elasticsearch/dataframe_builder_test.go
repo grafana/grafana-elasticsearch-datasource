@@ -43,26 +43,28 @@ func TestCreatePropKeys(t *testing.T) {
 }
 
 func TestProcessDocsToDataFrameFields_ArrayValues(t *testing.T) {
-	configuredFields := es.ConfiguredFields{LogMessageField: "message"}
+	jsonType, str := data.FieldTypeJSON.NullableType(), data.FieldTypeNullableString
 	tests := []struct {
-		name     string
-		prop     string
-		values   []any
-		wantType data.FieldType
+		name       string
+		legacyLogs bool
+		host       []any
+		message    []any
+		want       []data.FieldType
 	}{
-		{"scalar first, array later", "host", []any{"a", []any{"b", "c"}}, data.FieldTypeJSON.NullableType()},
-		{"array first", "host", []any{[]any{"b", "c"}, "a"}, data.FieldTypeJSON.NullableType()},
-		{"no arrays", "host", []any{"a", nil}, data.FieldTypeNullableString},
-		{"message field stays a string", "message", []any{"a", []any{"b", "c"}}, data.FieldTypeNullableString},
+		{"scalar first, array later", false, []any{"a", []any{"b", "c"}}, []any{"x", "y"}, []data.FieldType{jsonType, str}},
+		{"array first", false, []any{[]any{"b", "c"}, "a"}, []any{"x", nil}, []data.FieldType{jsonType, str}},
+		{"raw data has no body", false, []any{"a", []any{"b", "c"}}, []any{"x", []any{"y", "z"}}, []data.FieldType{jsonType, jsonType}},
+		{"legacy logs keep the first string field", true, []any{"a", []any{"b", "c"}}, []any{"x", []any{"y", "z"}}, []data.FieldType{str, jsonType}},
+		{"legacy logs body skips an array-first field", true, []any{[]any{"b", "c"}, "a"}, []any{"x", []any{"y", "z"}}, []data.FieldType{jsonType, str}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			docs := make([]map[string]interface{}, len(tt.values))
-			for i, v := range tt.values {
-				docs[i] = map[string]interface{}{tt.prop: v}
+			docs := make([]map[string]interface{}, len(tt.host))
+			for i := range docs {
+				docs[i] = map[string]interface{}{"host": tt.host[i], "message": tt.message[i]}
 			}
-			fields := processDocsToDataFrameFields(docs, []string{tt.prop}, configuredFields)
-			require.Equal(t, tt.wantType, fields[0].Type())
+			fields := processDocsToDataFrameFields(docs, []string{"host", "message"}, es.ConfiguredFields{}, tt.legacyLogs)
+			require.Equal(t, tt.want, []data.FieldType{fields[0].Type(), fields[1].Type()})
 		})
 	}
 }

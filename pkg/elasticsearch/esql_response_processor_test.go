@@ -1059,3 +1059,23 @@ func TestProcessEsqlLogsResponse_MultiValuedColumnKeepsArrays(t *testing.T) {
 	require.Equal(t, data.FieldTypeNullableString, message.Type())
 	require.Equal(t, "line 1", concreteAt(t, message, 0))
 }
+
+func TestProcessEsqlLogsResponse_UnsetMessageFieldKeepsStringBody(t *testing.T) {
+	response := &es.EsqlResponse{
+		Columns: []es.EsqlColumn{
+			{Name: "@timestamp", Type: "date"},
+			{Name: "message", Type: "text"},
+		},
+		Values: [][]any{
+			{"2026-10-01T00:00:00.000Z", "line 1"},
+			{"2026-10-01T00:00:01.000Z", []any{"line 2a", "line 2b"}},
+		},
+	}
+
+	res, err := processEsqlLogsResponse(response, newLogsDataplaneQuery(t), es.ConfiguredFields{TimeField: "@timestamp"}, false)
+	require.NoError(t, err)
+
+	message := fieldByName(t, res.Frames[0], "message")
+	require.Equal(t, data.FieldTypeNullableString, message.Type())
+	require.Equal(t, "line 1", concreteAt(t, message, 0))
+}

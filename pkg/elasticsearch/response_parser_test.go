@@ -4120,9 +4120,17 @@ func TestParseResponse_MixedScalarAndArrayField(t *testing.T) {
 			}
 		}]
 	}`
-	for _, metric := range []string{"raw_data", "logs"} {
-		t.Run(metric, func(t *testing.T) {
-			targets := map[string]string{"A": `{"metrics": [{"type": "` + metric + `", "id": "1"}]}`}
+	tests := []struct {
+		metric   string
+		lineType data.FieldType
+		lineRows []any
+	}{
+		{"raw_data", data.FieldTypeJSON.NullableType(), []any{json.RawMessage(`"one"`), json.RawMessage(`["two","three"]`)}},
+		{"logs", data.FieldTypeNullableString, []any{"one"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.metric, func(t *testing.T) {
+			targets := map[string]string{"A": `{"metrics": [{"type": "` + tt.metric + `", "id": "1"}]}`}
 			result, err := parseTestResponse(targets, response, false)
 			require.NoError(t, err)
 			frame := result.Responses["A"].Frames[0]
@@ -4133,8 +4141,10 @@ func TestParseResponse_MixedScalarAndArrayField(t *testing.T) {
 			require.Equal(t, json.RawMessage(`["eu-west-1","us-east-1"]`), concreteAt(t, region, 1))
 
 			line := fieldByName(t, frame, "line")
-			require.Equal(t, data.FieldTypeNullableString, line.Type())
-			require.Equal(t, "one", concreteAt(t, line, 0))
+			require.Equal(t, tt.lineType, line.Type())
+			for i, want := range tt.lineRows {
+				require.Equal(t, want, concreteAt(t, line, i))
+			}
 		})
 	}
 }

@@ -62,7 +62,7 @@ func (p *rawResponseProcessor) processRawDataResponse(res *es.SearchResponse, ta
 	}
 
 	sortedPropNames := sortPropNames(propNames, configuredFields, false)
-	fields := processDocsToDataFrameFields(docs, sortedPropNames, configuredFields)
+	fields := processDocsToDataFrameFields(docs, sortedPropNames, configuredFields, false)
 
 	frame := data.NewFrame("", fields...)
 	queryRes.Frames = data.Frames{frame}
