@@ -433,6 +433,23 @@ func TestMetricsDataplane_LongFrameTrimEdgesDropsWholeTimestamps(t *testing.T) {
 	require.Equal(t, time.UnixMilli(2000).UTC(), timeField.At(1).(time.Time))
 }
 
+func TestMetricsDataplane_LongFrameTrimEdgesNearMaxIntKeepsRows(t *testing.T) {
+	target := `{
+		"metrics": [{ "type": "count", "id": "1" }],
+		"bucketAggs": [
+			{ "type": "date_histogram", "field": "@timestamp", "id": "2", "settings": { "trimEdges": "9223372036854775807" } },
+			{ "type": "terms", "field": "host", "id": "3" }
+		]
+	}`
+	response := `{"responses": [{"aggregations": {"2": {"buckets": [
+		{"key": 1000, "doc_count": 1, "3": {"buckets": [{"key": "a", "doc_count": 1}]}},
+		{"key": 2000, "doc_count": 1, "3": {"buckets": [{"key": "a", "doc_count": 1}]}}
+	]}}}]}`
+	frames := metricsFrames(t, target, response, true)
+	requireTimeSeriesLong(t, frames, 1)
+	require.Equal(t, 2, fieldByName(t, frames[0], "@timestamp").Len())
+}
+
 func TestMetricsResponse_EmptyInnerBucketsKeepEarlierRows(t *testing.T) {
 	target := `{
 		"metrics": [{ "type": "count", "id": "1" }],

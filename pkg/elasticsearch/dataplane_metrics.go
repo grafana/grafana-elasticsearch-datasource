@@ -200,7 +200,7 @@ func trimRowsAtTimeEdges(frame *data.Frame, timeIdx int, trim int) {
 			distinct = append(distinct, t)
 		}
 	}
-	if len(distinct) <= trim*2 {
+	if len(distinct)-trim <= trim {
 		return
 	}
 	cut := make(map[time.Time]struct{}, trim*2)
