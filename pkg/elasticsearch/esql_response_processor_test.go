@@ -559,6 +559,30 @@ func TestBuildEsqlMultiSeriesFrames_NilBreakdownAndMetricValues(t *testing.T) {
 	require.Equal(t, "host-b", frames[1].Fields[1].Labels["host.name"])
 }
 
+func TestBuildEsqlMultiSeriesFrames_KeysOnTypedBreakdownValues(t *testing.T) {
+	response := &es.EsqlResponse{
+		Columns: []es.EsqlColumn{
+			{Name: "BUCKET(@timestamp, ...)", Type: "date"},
+			{Name: "host.name", Type: "keyword"},
+			{Name: "MAX(cpu)", Type: "double"},
+		},
+		Values: [][]interface{}{
+			{"2026-02-04T00:00:00.000Z", `["a","b"]`, 0.5},
+			{"2026-02-04T00:00:00.000Z", []interface{}{"a", "b"}, 0.6},
+			{"2026-02-04T00:10:00.000Z", nil, 0.7},
+			{"2026-02-04T00:10:00.000Z", "", 0.8},
+		},
+	}
+	layout := esqlColumnLayout{timeColIdx: 0, valueColIdx: 2, breakdownColIdxs: []int{1}}
+
+	frames := buildEsqlMultiSeriesFrames(response, layout, "Count")
+	require.Len(t, frames, 3)
+	require.Equal(t, 1, frames[0].Fields[0].Len())
+	require.Equal(t, 1, frames[1].Fields[0].Len())
+	require.Equal(t, "", frames[2].Fields[1].Labels["host.name"])
+	require.Equal(t, 2, frames[2].Fields[0].Len())
+}
+
 func TestProcessEsqlMetricsResponse_ReturnsEmptySuccessWhenNoStatsCommand(t *testing.T) {
 	response := &es.EsqlResponse{
 		Columns: []es.EsqlColumn{

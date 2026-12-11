@@ -252,16 +252,19 @@ func buildEsqlMultiSeriesFrames(response *es.EsqlResponse, layout esqlColumnLayo
 
 		// Build the group key and labels from breakdown columns
 		labels := make(map[string]string, len(layout.breakdownColIdxs))
-		keyParts := make([]string, len(layout.breakdownColIdxs))
+		keyParts := make([]interface{}, len(layout.breakdownColIdxs))
 		for i, colIdx := range layout.breakdownColIdxs {
 			val := ""
+			// A null cell keys as "", matching its "" label.
+			keyParts[i] = ""
 			if colIdx < len(row) && row[colIdx] != nil {
 				val, _ = toString(row[colIdx])
+				keyParts[i] = row[colIdx]
 			}
 			labels[response.Columns[colIdx].Name] = val
-			keyParts[i] = val
 		}
-		key := strings.Join(keyParts, "|||")
+		rawKey, _ := json.Marshal(keyParts)
+		key := string(rawKey)
 
 		var value *float64
 		if layout.valueColIdx < len(row) && row[layout.valueColIdx] != nil {
