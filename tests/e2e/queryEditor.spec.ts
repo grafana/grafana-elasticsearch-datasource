@@ -74,6 +74,63 @@ test.describe('Query editor', () => {
         await expect(queryRow.getByText('Lucene Query', { exact: true })).toBeVisible();
       }
     });
+
+    test('renders Index selector field', async ({ page }) => {
+      const queryRow = getQueryEditorRow(page, 'A');
+      await expect(queryRow.getByText('Index', { exact: true })).toBeVisible();
+    });
+
+    test('Index selector changes and clears the override without a render loop', async ({ page }) => {
+      const reactErrors: string[] = [];
+      page.on('console', (message) => {
+        if (message.type() === 'error' && /React error|Maximum update depth/i.test(message.text())) {
+          reactErrors.push(message.text());
+        }
+      });
+
+      await page.goto(exploreUrl(env.logsUid, { queryOverrides: DEFAULT_QUERY }));
+      const queryRow = getQueryEditorRow(page, 'A');
+      const indexSelector = queryRow.getByRole('combobox');
+      await indexSelector.click();
+      await expect(page.getByRole('option', { name: env.logsIndex, exact: true })).toBeVisible();
+
+      const responsePromise = waitForMainQueryResponse(page, { acceptError: true });
+      await page.getByRole('option', { name: env.logsIndex, exact: true }).click();
+      const { response, body } = await responsePromise;
+      expect(response.request().postDataJSON().queries).toEqual(
+        expect.arrayContaining([expect.objectContaining({ refId: 'A', index: env.logsIndex })])
+      );
+      expect(response.ok()).toBe(true);
+      expect(body.results?.A?.error).toBeUndefined();
+      expect(body.results?.A?.frames?.length).toBeGreaterThan(0);
+      await expect(indexSelector).toHaveValue(env.logsIndex);
+
+      const clearedResponsePromise = waitForMainQueryResponse(page, { acceptError: true });
+      await queryRow.getByRole('button', { name: 'Clear value', exact: true }).click();
+      const { response: clearedResponse, body: clearedBody } = await clearedResponsePromise;
+      expect(clearedResponse.request().postDataJSON().queries[0].index).toBeUndefined();
+      expect(clearedBody.results?.A?.error).toBeUndefined();
+      await expect(indexSelector).toHaveValue('(Use datasource default index)');
+      await expect(page.getByText('An unexpected error happened', { exact: true })).not.toBeVisible();
+      expect(reactErrors).toEqual([]);
+    });
+
+    test('Index selector shows indices loaded on mount', async ({ page }) => {
+      const queryRow = getQueryEditorRow(page, 'A');
+
+      // Wait for the query editor to be fully loaded by checking for a known element
+      await expect(queryRow.getByRole('radio', { name: 'Metrics' })).toBeVisible();
+
+      // Find the index selector input by its placeholder text
+      const indexSelector = queryRow.getByPlaceholder('Leave empty to use data source index');
+      await expect(indexSelector).toBeVisible();
+
+      // Indices load on mount; open the dropdown to inspect the fetched options.
+      await indexSelector.click();
+
+      // A fixture index must be present; the default option also renders when loading fails.
+      await expect(page.getByRole('option', { name: env.logsIndex, exact: true })).toBeVisible();
+    });
   });
 
   test.describe('Metrics mode', () => {

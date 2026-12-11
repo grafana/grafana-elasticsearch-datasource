@@ -225,6 +225,7 @@ func isMapping(url string) bool {
 //   - <index>/_mapping or _mapping for fetching index mappings
 //   - <index>/_field_caps or _field_caps for fetching field capabilities
 //   - _msearch for executing getTerms queries
+//   - _resolve/index/<pattern> for listing indices, aliases, and data streams
 //
 // Rejects any "." or ".." segment and any "%" in the path portion (before
 // the query string, if any). The "." /".." check matters because
@@ -251,11 +252,11 @@ func isAllowedResourcePath(reqPath string) bool {
 		}
 	}
 
-	return rawPath == "" || isFieldCaps(rawPath) || rawPath == "_msearch" || isMapping(rawPath)
+	return rawPath == "" || isFieldCaps(rawPath) || rawPath == "_msearch" || isMapping(rawPath) || strings.HasPrefix(rawPath, "_resolve/index/")
 }
 
 // isAllowedMethod reports whether method is safe to forward for reqPath.
-// This plugin only ever reads db version, field caps, and mappings (GET)
+// This plugin only ever reads db version, field caps, mappings, and resolved indices (GET)
 // and only ever POSTs to _msearch -- it never sends PUT/POST to
 // "_mapping". Without this check, CallResource forwarded req.Method
 // unchanged, and both PUT and POST to "<index>/_mapping" are real
@@ -271,6 +272,7 @@ func isAllowedMethod(reqPath, method string) bool {
 
 func (ds *DataSource) CallResource(ctx context.Context, req *backend.CallResourceRequest, sender backend.CallResourceResponseSender) error {
 	logger := ds.logger.FromContext(ctx)
+	logger.Debug("Resource request received", "path", req.Path, "method", req.Method)
 
 	if !isAllowedResourcePath(req.Path) {
 		logger.Error("Invalid resource path", "path", req.Path)
