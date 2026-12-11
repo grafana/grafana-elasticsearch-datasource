@@ -575,30 +575,62 @@ func TestClient_ExecuteEsql_DecodesIntegersExactly(t *testing.T) {
 }
 
 func TestClient_ExecuteEsql_ReadsWarningHeaders(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		rw.Header().Set("Content-Type", "application/json")
-		rw.Header().Add("Warning", `299 Elasticsearch-9.3.1-0dd66e5 "No limit defined, adding default limit of [1000]"`)
-		rw.Header().Add("Warning", `299 Elasticsearch-9.3.1-0dd66e5 "Line 1:35: evaluation of [TO_LONG(host)] failed, treating result as null. Only first 20 failures recorded."`)
-		_, err := rw.Write([]byte(`{"columns":[{"name":"x","type":"long"}],"values":[[null]]}`))
-		require.NoError(t, err)
-	}))
-	t.Cleanup(ts.Close)
-
-	ds := DatasourceInfo{
-		URL:        ts.URL,
-		HTTPClient: ts.Client(),
-		Database:   "logs",
+	limit := `299 Elasticsearch-9.3.1-0dd66e5 "No limit defined, adding default limit of [1000]"`
+	failure := `299 Elasticsearch-9.3.1-0dd66e5 "Line 1:35: evaluation of [TO_LONG(host)] failed, treating result as null. Only first 20 failures recorded."`
+	tests := []struct {
+		name    string
+		headers []string
+	}{
+		{name: "one header per warning", headers: []string{limit, failure}},
+		{name: "warnings a proxy combined into one header", headers: []string{limit + ", " + failure}},
+		{name: "combined warnings with dates", headers: []string{limit + ` "Wed, 02 Dec 2026 10:00:00 GMT", ` + failure}},
 	}
-	c, err := NewClient(context.Background(), &ds, log.New())
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				rw.Header().Set("Content-Type", "application/json")
+				for _, h := range tt.headers {
+					rw.Header().Add("Warning", h)
+				}
+				_, err := rw.Write([]byte(`{"columns":[{"name":"x","type":"long"}],"values":[[null]]}`))
+				require.NoError(t, err)
+			}))
+			t.Cleanup(ts.Close)
 
-	res, err := c.ExecuteEsql("FROM logs | EVAL x = TO_LONG(host) | KEEP x")
-	require.NoError(t, err)
+			ds := DatasourceInfo{
+				URL:        ts.URL,
+				HTTPClient: ts.Client(),
+				Database:   "logs",
+			}
+			c, err := NewClient(context.Background(), &ds, log.New())
+			require.NoError(t, err)
 
-	require.Equal(t, []string{
-		"No limit defined, adding default limit of [1000]",
-		"Line 1:35: evaluation of [TO_LONG(host)] failed, treating result as null. Only first 20 failures recorded.",
-	}, res.Warnings)
+			res, err := c.ExecuteEsql("FROM logs | EVAL x = TO_LONG(host) | KEEP x")
+			require.NoError(t, err)
+
+			require.Equal(t, []string{
+				"No limit defined, adding default limit of [1000]",
+				"Line 1:35: evaluation of [TO_LONG(host)] failed, treating result as null. Only first 20 failures recorded.",
+			}, res.Warnings)
+		})
+	}
+}
+
+func TestSplitWarningHeader(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{name: "one warning", value: `299 a "x, y"`, want: []string{`299 a "x, y"`}},
+		{name: "escaped quote before a comma", value: `299 a "say \"hi, there\"", 299 a "z"`, want: []string{`299 a "say \"hi, there\""`, `299 a "z"`}},
+		{name: "empty list elements", value: `299 a "x", , 299 a "z",`, want: []string{`299 a "x"`, `299 a "z"`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, splitWarningHeader(tt.value))
+		})
+	}
 }
 
 func TestParseWarningHeader(t *testing.T) {

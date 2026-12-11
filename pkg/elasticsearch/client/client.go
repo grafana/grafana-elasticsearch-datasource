@@ -307,10 +307,37 @@ func (c *baseClientImpl) ExecuteEsql(query string) (*EsqlResponse, error) {
 	}
 
 	for _, value := range clientRes.Header.Values("Warning") {
-		esqlResponse.Warnings = append(esqlResponse.Warnings, parseWarningHeader(value))
+		for _, warning := range splitWarningHeader(value) {
+			esqlResponse.Warnings = append(esqlResponse.Warnings, parseWarningHeader(warning))
+		}
 	}
 
 	return &esqlResponse, nil
+}
+
+// splitWarningHeader splits a Warning header value at the commas outside quoted strings, because a proxy
+// can combine repeated Warning headers into one comma-separated list (RFC 7230 section 3.2.2).
+func splitWarningHeader(value string) []string {
+	var warnings []string
+	add := func(warning string) {
+		if warning = strings.TrimSpace(warning); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	start, quoted := 0, false
+	for i := 0; i < len(value); i++ {
+		switch {
+		case quoted && value[i] == '\\':
+			i++
+		case value[i] == '"':
+			quoted = !quoted
+		case !quoted && value[i] == ',':
+			add(value[start:i])
+			start = i + 1
+		}
+	}
+	add(value[start:])
+	return warnings
 }
 
 // parseWarningHeader returns the warn-text of an RFC 7234 Warning header value
