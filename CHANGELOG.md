@@ -1,5 +1,24 @@
 # Changelog
 
+## [12.10.0](https://github.com/grafana/grafana-elasticsearch-datasource/compare/v12.9.7...v12.10.0) (2026-12-11)
+
+
+### 🎉 Features
+
+* **elasticsearch:** add per-query index pattern override ([#333](https://github.com/grafana/grafana-elasticsearch-datasource/issues/333)) ([0bc63f9](https://github.com/grafana/grafana-elasticsearch-datasource/commit/0bc63f95ef9cdafa53fff38df2e9c8c8ed6ef01f))
+* **elasticsearch:** evaluate feature flags against the host's OpenFeature endpoint ([#505](https://github.com/grafana/grafana-elasticsearch-datasource/issues/505)) ([2d8ba9c](https://github.com/grafana/grafana-elasticsearch-datasource/commit/2d8ba9c8f95de5482d0d9af27d7bb0daffd53368))
+
+
+### 🐛 Bug Fixes
+
+* **deps:** bump cross-spawn to 7.1.2 for CVE-2026-137199 ([#515](https://github.com/grafana/grafana-elasticsearch-datasource/issues/515)) ([a9c6f1a](https://github.com/grafana/grafana-elasticsearch-datasource/commit/a9c6f1a74ff49aaafee1de375ce85fa97aede863))
+* **esql:** resolve time range variables in ES|QL queries in the backend ([#514](https://github.com/grafana/grafana-elasticsearch-datasource/issues/514)) ([a9b73cc](https://github.com/grafana/grafana-elasticsearch-datasource/commit/a9b73ccd4cb217b93748b0f77ed902aeec5315bc))
+
+
+### 🤖 Continuous Integration
+
+* open create-plugin update PRs on a schedule ([#518](https://github.com/grafana/grafana-elasticsearch-datasource/issues/518)) ([575d746](https://github.com/grafana/grafana-elasticsearch-datasource/commit/575d746d984b16f8af8a6a13b2280f82036ef680))
+
 ## [12.9.7](https://github.com/grafana/grafana-elasticsearch-datasource/compare/v12.9.6...v12.9.7) (2026-11-18)
 
 
