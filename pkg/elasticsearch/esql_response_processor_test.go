@@ -559,6 +559,30 @@ func TestBuildEsqlMultiSeriesFrames_NilBreakdownAndMetricValues(t *testing.T) {
 	require.Equal(t, "host-b", frames[1].Fields[1].Labels["host.name"])
 }
 
+func TestBuildEsqlMultiSeriesFrames_KeysOnTypedBreakdownValues(t *testing.T) {
+	response := &es.EsqlResponse{
+		Columns: []es.EsqlColumn{
+			{Name: "BUCKET(@timestamp, ...)", Type: "date"},
+			{Name: "host.name", Type: "keyword"},
+			{Name: "MAX(cpu)", Type: "double"},
+		},
+		Values: [][]interface{}{
+			{"2026-02-04T00:00:00.000Z", `["a","b"]`, 0.5},
+			{"2026-02-04T00:00:00.000Z", []interface{}{"a", "b"}, 0.6},
+			{"2026-02-04T00:10:00.000Z", nil, 0.7},
+			{"2026-02-04T00:10:00.000Z", "", 0.8},
+		},
+	}
+	layout := esqlColumnLayout{timeColIdx: 0, valueColIdx: 2, breakdownColIdxs: []int{1}}
+
+	frames := buildEsqlMultiSeriesFrames(response, layout, "Count")
+	require.Len(t, frames, 3)
+	require.Equal(t, 1, frames[0].Fields[0].Len())
+	require.Equal(t, 1, frames[1].Fields[0].Len())
+	require.Equal(t, "", frames[2].Fields[1].Labels["host.name"])
+	require.Equal(t, 2, frames[2].Fields[0].Len())
+}
+
 func TestProcessEsqlMetricsResponse_ReturnsEmptySuccessWhenNoStatsCommand(t *testing.T) {
 	response := &es.EsqlResponse{
 		Columns: []es.EsqlColumn{
@@ -1031,4 +1055,134 @@ func TestProcessEsqlLogsResponse_NumbersBecomeFloat64Fields(t *testing.T) {
 	res, err = processEsqlLogsResponse(response, newLogsDataplaneQuery(t), dataplaneConfiguredFields(), true)
 	require.NoError(t, err)
 	require.Equal(t, "3", concreteAt(t, fieldByName(t, res.Frames[0], "severity"), 0))
+}
+
+func TestProcessEsqlRawDataResponse_MultiValuedColumns(t *testing.T) {
+	tests := []struct {
+		name     string
+		colType  string
+		cells    []any
+		wantType data.FieldType
+		want     []any
+	}{
+		{
+			name:     "double",
+			colType:  "double",
+			cells:    []any{[]any{json.Number("260.1"), json.Number("371.0")}},
+			wantType: data.FieldTypeJSON.NullableType(),
+			want:     []any{json.RawMessage(`[260.1,371.0]`)},
+		},
+		{
+			name:     "long above 2^53",
+			colType:  "long",
+			cells:    []any{[]any{json.Number("9007199254740993"), json.Number("2")}},
+			wantType: data.FieldTypeJSON.NullableType(),
+			want:     []any{json.RawMessage(`[9007199254740993,2]`)},
+		},
+		{
+			name:     "keyword with a space",
+			colType:  "keyword",
+			cells:    []any{[]any{"checkout eu 1", "checkout-eu-3"}},
+			wantType: data.FieldTypeJSON.NullableType(),
+			want:     []any{json.RawMessage(`["checkout eu 1","checkout-eu-3"]`)},
+		},
+		{
+			name:     "date",
+			colType:  "date",
+			cells:    []any{[]any{"2026-10-01T00:00:00.000Z", "2026-10-02T00:00:00.000Z"}},
+			wantType: data.FieldTypeJSON.NullableType(),
+			want:     []any{json.RawMessage(`["2026-10-01T00:00:00.000Z","2026-10-02T00:00:00.000Z"]`)},
+		},
+		{
+			name:     "mixed single and multi rows",
+			colType:  "keyword",
+			cells:    []any{"a", []any{"b", "c"}},
+			wantType: data.FieldTypeJSON.NullableType(),
+			want:     []any{json.RawMessage(`"a"`), json.RawMessage(`["b","c"]`)},
+		},
+		{
+			name:     "null cells",
+			colType:  "double",
+			cells:    []any{nil, []any{json.Number("1.5"), json.Number("2.0")}, json.Number("3.0"), nil},
+			wantType: data.FieldTypeJSON.NullableType(),
+			want:     []any{nil, json.RawMessage(`[1.5,2.0]`), json.RawMessage(`3.0`), nil},
+		},
+		{
+			name:     "no multi values keeps the typed field",
+			colType:  "double",
+			cells:    []any{json.Number("1.5"), nil},
+			wantType: data.FieldTypeNullableFloat64,
+			want:     []any{1.5, nil},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			response := &es.EsqlResponse{Columns: []es.EsqlColumn{{Name: "v", Type: tt.colType}}}
+			for _, cell := range tt.cells {
+				response.Values = append(response.Values, []any{cell})
+			}
+
+			res, err := processEsqlRawDataResponse(response, &Query{RefID: "A"})
+			require.NoError(t, err)
+			field := res.Frames[0].Fields[0]
+			require.Equal(t, tt.wantType, field.Type())
+			require.NotNil(t, field.Config)
+			require.True(t, *field.Config.Filterable)
+			require.Equal(t, len(tt.want), field.Len())
+			for i, want := range tt.want {
+				got, ok := field.ConcreteAt(i)
+				if want == nil {
+					require.Falsef(t, ok, "row %d", i)
+					continue
+				}
+				require.Truef(t, ok, "row %d", i)
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}
+
+func TestToString_MultiValueIsJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		in   any
+		want string
+	}{
+		{"keyword values", []any{"checkout eu 1", "checkout-eu-3"}, `["checkout eu 1","checkout-eu-3"]`},
+		{"numeric values", []any{json.Number("260.1"), json.Number("371.0")}, `[260.1,371.0]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := toString(tt.in)
+			require.True(t, ok)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestProcessEsqlMetricsResponse_MultiValuedBreakdownAndValue(t *testing.T) {
+	response := &es.EsqlResponse{
+		Columns: []es.EsqlColumn{
+			{Name: "durs", Type: "double"},
+			{Name: "hosts", Type: "keyword"},
+			{Name: "b", Type: "date"},
+		},
+		Values: [][]any{
+			{json.Number("32.0"), "host a", "2026-10-01T00:00:00.000Z"},
+			{[]any{json.Number("35.0"), json.Number("20.0")}, []any{"host a", "host b"}, "2026-10-01T00:00:00.000Z"},
+		},
+	}
+	target := &Query{
+		RefID:    "A",
+		RawQuery: "FROM logs | STATS durs = VALUES(duration_ms), hosts = VALUES(host) BY b = BUCKET(@timestamp, 1 day)",
+	}
+
+	res, err := processEsqlMetricsResponse(response, target)
+	require.NoError(t, err)
+	require.Len(t, res.Frames, 2)
+	require.Equal(t, data.Labels{"hosts": "host a"}, res.Frames[0].Fields[1].Labels)
+	require.Equal(t, 32.0, concreteAt(t, res.Frames[0].Fields[1], 0))
+	require.Equal(t, data.Labels{"hosts": `["host a","host b"]`}, res.Frames[1].Fields[1].Labels)
+	_, ok := res.Frames[1].Fields[1].ConcreteAt(0)
+	require.False(t, ok, "a time series value cannot hold an array")
 }
