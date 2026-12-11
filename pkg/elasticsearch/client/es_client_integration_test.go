@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -331,6 +332,51 @@ func TestExecuteMultisearch_ContextCancelled(t *testing.T) {
 	require.Error(t, err)
 	// context.Canceled surfaces wrapped somewhere in the error chain.
 	assert.Contains(t, err.Error(), "context canceled")
+}
+
+func TestExecuteMultisearch_HTTPClientTimeout(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	httpCli := ts.Client()
+	httpCli.Timeout = 50 * time.Millisecond
+	ds := &DatasourceInfo{
+		URL:      ts.URL,
+		Database: "logs-*",
+		ESClient: newTestESClient(t, httpCli, ts.URL),
+	}
+	c, err := NewClient(context.Background(), ds, log.NewNullLogger())
+	require.NoError(t, err)
+
+	_, err = c.ExecuteMultisearch(&MultiSearchRequest{})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestNewESClient_DoesNotFollowRedirects(t *testing.T) {
+	var targetHit atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHit.Store(true)
+	}))
+	t.Cleanup(target.Close)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+
+	cli := newTestESClient(t, origin.Client(), origin.URL)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	require.NoError(t, err)
+	resp, err := cli.Perform(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	assert.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.False(t, targetHit.Load())
 }
 
 // TestNewClient_RejectsNilESClient guards against accidental wiring mistakes
