@@ -2323,6 +2323,20 @@ func executeElasticsearchDataQueryWithContext(c es.Client, body string, from, to
 	return query.execute()
 }
 
+func TestExecuteElasticsearchDataQuery_ReplacesEsqlTimeVariables(t *testing.T) {
+	from := time.Date(2018, 5, 15, 17, 50, 0, 0, time.UTC)
+	to := time.Date(2018, 5, 15, 17, 55, 0, 0, time.UTC)
+
+	c := newFakeClient()
+	_, err := executeElasticsearchDataQuery(c, `{
+		"queryType": "esql",
+		"query": "FROM logs-* | WHERE @timestamp >= \"${__from:date:iso}\" AND @timestamp <= \"${__to:date:iso}\""
+	}`, from, to)
+	require.NoError(t, err)
+
+	require.Equal(t, `FROM logs-* | WHERE @timestamp >= "2018-05-15T17:50:00.000Z" AND @timestamp <= "2018-05-15T17:55:00.000Z"`, c.executedEsqlQuery)
+}
+
 func TestExecuteElasticsearchDataQuery_ReplacesEsqlIndexPlaceholder(t *testing.T) {
 	from := time.Date(2018, 5, 15, 17, 50, 0, 0, time.UTC)
 	to := time.Date(2018, 5, 15, 17, 55, 0, 0, time.UTC)
