@@ -21,8 +21,9 @@
 // the last answer until maxStale after it expired, and is false when there is
 // none. An error result expires after the TTL or one minute, whichever is
 // shorter. Results are cached per flag, endpoint and tenant and refreshed in
-// the background, at most once per TTL window. Only the first query for a key
-// waits, and it gets the first answer, or false if its context ends first.
+// the background, at most once per TTL window. A query waits only when its key
+// holds no answer, or one past maxStale after it expired. It gets the refreshed
+// answer, or false if its context ends first.
 // Each refresh is bounded by dialTimeout for name resolution and connect and
 // by requestTimeout overall.
 package featureflags
@@ -154,7 +155,7 @@ func IsEnabled(ctx context.Context, flag string) bool {
 }
 
 // IsEnabled returns the cached answer for flag and the tenant of ctx, starting one background refresh when it is
-// missing or expired. The first query for a key waits for the first answer and returns false if ctx ends first.
+// missing or expired. With no answer, or one past its stale limit, it waits and returns false if ctx ends first.
 func (c *Client) IsEnabled(ctx context.Context, flag string) bool {
 	t := c.target(ctx)
 	entry, hit := c.cached(ctx, cacheKey(flag, t), flag, t)
@@ -192,12 +193,13 @@ func advertisedEndpoint(ctx context.Context, logger log.Logger) (config.OpenFeat
 }
 
 // cached returns the entry for key and whether it was already cached, starting one refresh when the entry is missing
-// or expired. With no entry, it waits for that refresh until ctx is done.
+// or expired. With no entry, or an answer past its stale limit, it waits for that refresh until ctx is done.
 func (c *Client) cached(ctx context.Context, key, flag string, t target) (cacheEntry, bool) {
 	c.mu.Lock()
+	now := time.Now()
 	entry, ok := c.cache[key]
 	done, refreshing := c.refreshing[key]
-	if (!ok || !time.Now().Before(entry.expires)) && !refreshing {
+	if (!ok || !now.Before(entry.expires)) && !refreshing {
 		done = make(chan struct{})
 		c.refreshing[key] = done
 		// A query canceled mid-evaluation must not cache a spurious failure
@@ -207,7 +209,7 @@ func (c *Client) cached(ctx context.Context, key, flag string, t target) (cacheE
 		c.refreshes.Go(func() { c.refresh(detached, key, flag, t) })
 	}
 	c.mu.Unlock()
-	if ok {
+	if ok && (entry.staleUntil.IsZero() || now.Before(entry.staleUntil)) {
 		return entry, true
 	}
 

@@ -254,6 +254,38 @@ func TestClientFailedFirstRefreshDoesNotWait(t *testing.T) {
 	require.True(t, client.IsEnabled(ctx, LogsDataplane))
 }
 
+func TestClientDoesNotServeAnswerPastStaleLimit(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("while its refresh is held", func(t *testing.T) {
+		server := newHoldableServer(t)
+		client := NewClient(server.URL)
+		require.True(t, client.IsEnabled(ctx, LogsDataplane))
+
+		release := server.hold(t)
+		expireEntries(client)
+		require.True(t, client.IsEnabled(ctx, LogsDataplane), "inside the stale limit")
+		ageEntries(client, defaultCacheTTL+maxStale)
+		ended, end := context.WithCancelCause(ctx)
+		end(errors.New("query ended"))
+		require.False(t, client.IsEnabled(ended, LogsDataplane), "past the stale limit")
+
+		release()
+		client.refreshes.Wait()
+		require.True(t, client.IsEnabled(ctx, LogsDataplane))
+	})
+
+	t.Run("after no queries for longer than the stale limit", func(t *testing.T) {
+		server := newHoldableServer(t)
+		client := NewClient(server.URL)
+		require.True(t, client.IsEnabled(ctx, LogsDataplane))
+
+		server.missing.Store(true)
+		ageEntries(client, defaultCacheTTL+maxStale)
+		require.False(t, client.IsEnabled(ctx, LogsDataplane))
+	})
+}
+
 func TestClientCachesPerTenant(t *testing.T) {
 	var requests atomic.Int64
 	server := httptest.NewServer(ofrepHandler(t, http.StatusOK, enabledResponse(LogsDataplane), &requests))
