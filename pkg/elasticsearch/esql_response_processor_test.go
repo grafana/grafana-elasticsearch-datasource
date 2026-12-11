@@ -1032,3 +1032,50 @@ func TestProcessEsqlLogsResponse_NumbersBecomeFloat64Fields(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "3", concreteAt(t, fieldByName(t, res.Frames[0], "severity"), 0))
 }
+
+func TestProcessEsqlLogsResponse_MultiValuedColumnKeepsArrays(t *testing.T) {
+	response := &es.EsqlResponse{
+		Columns: []es.EsqlColumn{
+			{Name: "@timestamp", Type: "date"},
+			{Name: "message", Type: "text"},
+			{Name: "durs", Type: "double"},
+		},
+		Values: [][]any{
+			{"2026-10-01T00:00:00.000Z", "line 1", json.Number("32.0")},
+			{"2026-10-01T00:00:01.000Z", []any{"line 2a", "line 2b"}, []any{json.Number("35.0"), json.Number("20.0")}},
+		},
+	}
+
+	res, err := processEsqlLogsResponse(response, newLogsDataplaneQuery(t), dataplaneConfiguredFields(), false)
+	require.NoError(t, err)
+	frame := res.Frames[0]
+
+	durs := fieldByName(t, frame, "durs")
+	require.Equal(t, data.FieldTypeJSON.NullableType(), durs.Type())
+	require.Equal(t, json.RawMessage(`32`), concreteAt(t, durs, 0))
+	require.Equal(t, json.RawMessage(`[35.0,20.0]`), concreteAt(t, durs, 1))
+
+	message := fieldByName(t, frame, "message")
+	require.Equal(t, data.FieldTypeNullableString, message.Type())
+	require.Equal(t, "line 1", concreteAt(t, message, 0))
+}
+
+func TestProcessEsqlLogsResponse_UnsetMessageFieldKeepsStringBody(t *testing.T) {
+	response := &es.EsqlResponse{
+		Columns: []es.EsqlColumn{
+			{Name: "@timestamp", Type: "date"},
+			{Name: "message", Type: "text"},
+		},
+		Values: [][]any{
+			{"2026-10-01T00:00:00.000Z", "line 1"},
+			{"2026-10-01T00:00:01.000Z", []any{"line 2a", "line 2b"}},
+		},
+	}
+
+	res, err := processEsqlLogsResponse(response, newLogsDataplaneQuery(t), es.ConfiguredFields{TimeField: "@timestamp"}, false)
+	require.NoError(t, err)
+
+	message := fieldByName(t, res.Frames[0], "message")
+	require.Equal(t, data.FieldTypeNullableString, message.Type())
+	require.Equal(t, "line 1", concreteAt(t, message, 0))
+}
