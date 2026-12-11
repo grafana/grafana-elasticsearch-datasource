@@ -5,28 +5,41 @@ import (
 	"strings"
 )
 
-// needsEsqlTimeFilter mirrors the frontend rule that adds a WHERE on the time
-// field when the query starts with FROM or TS and no WHERE references timeField.
+var esqlCommandNameRegex = regexp.MustCompile(`^\s*([A-Za-z]+)\b`)
+
+// needsEsqlTimeFilter mirrors the frontend rule that adds a WHERE on the time field
+// when the source command is FROM or TS and no WHERE references timeField.
 func needsEsqlTimeFilter(query, timeField string) bool {
 	if timeField == "" {
 		return false
 	}
 
 	commands := splitEsqlCommands(query)
-	source := strings.Fields(commands[0])
-	if len(source) == 0 || (!strings.EqualFold(source[0], "FROM") && !strings.EqualFold(source[0], "TS")) {
+	// SET commands precede the source command, each ended by a semicolon.
+	for esqlCommandName(commands[0]) == "SET" {
+		_, commands[0], _ = strings.Cut(commands[0], ";")
+	}
+	if source := esqlCommandName(commands[0]); source != "FROM" && source != "TS" {
 		return false
 	}
 
 	quoted := regexp.QuoteMeta(timeField)
 	fieldRef := regexp.MustCompile("`" + quoted + "`|(?:^|[^\\w@.`])" + quoted + "(?:$|[^\\w@.`])")
 	for _, command := range commands[1:] {
-		words := strings.Fields(command)
-		if len(words) > 0 && strings.EqualFold(words[0], "WHERE") && fieldRef.MatchString(command) {
+		if esqlCommandName(command) == "WHERE" && fieldRef.MatchString(command) {
 			return false
 		}
 	}
 	return true
+}
+
+// esqlCommandName returns a command's keyword in upper case. A parenthesis can follow
+// the keyword with no space, as in WHERE(a > 1).
+func esqlCommandName(command string) string {
+	if m := esqlCommandNameRegex.FindStringSubmatch(command); m != nil {
+		return strings.ToUpper(m[1])
+	}
+	return ""
 }
 
 // splitEsqlCommands blanks comments and string literals, so their contents are
