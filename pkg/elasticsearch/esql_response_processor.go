@@ -252,16 +252,19 @@ func buildEsqlMultiSeriesFrames(response *es.EsqlResponse, layout esqlColumnLayo
 
 		// Build the group key and labels from breakdown columns
 		labels := make(map[string]string, len(layout.breakdownColIdxs))
-		keyParts := make([]string, len(layout.breakdownColIdxs))
+		keyParts := make([]interface{}, len(layout.breakdownColIdxs))
 		for i, colIdx := range layout.breakdownColIdxs {
 			val := ""
+			// A null cell keys as "", matching its "" label.
+			keyParts[i] = ""
 			if colIdx < len(row) && row[colIdx] != nil {
 				val, _ = toString(row[colIdx])
+				keyParts[i] = row[colIdx]
 			}
 			labels[response.Columns[colIdx].Name] = val
-			keyParts[i] = val
 		}
-		key := strings.Join(keyParts, "|||")
+		rawKey, _ := json.Marshal(keyParts)
+		key := string(rawKey)
 
 		var value *float64
 		if layout.valueColIdx < len(row) && row[layout.valueColIdx] != nil {
@@ -403,6 +406,13 @@ func processEsqlColumnsToFields(response *es.EsqlResponse) []*data.Field {
 	isFilterable := true
 
 	for colIdx, col := range response.Columns {
+		if hasEsqlMultiValue(response.Values, colIdx) {
+			field := data.NewField(col.Name, nil, esqlJSONVector(response.Values, colIdx))
+			field.Config = &data.FieldConfig{Filterable: &isFilterable}
+			fields[colIdx] = field
+			continue
+		}
+
 		switch col.Type {
 		case "date", "date_nanos":
 			// Handle datetime columns - parse ISO 8601 strings to time.Time
@@ -491,6 +501,31 @@ func processEsqlColumnsToFields(response *es.EsqlResponse) []*data.Field {
 	}
 
 	return fields
+}
+
+func hasEsqlMultiValue(values [][]interface{}, colIdx int) bool {
+	for _, row := range values {
+		if colIdx < len(row) {
+			if _, ok := row[colIdx].([]interface{}); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// esqlJSONVector returns column colIdx with each non-null cell as the JSON Elasticsearch sent.
+func esqlJSONVector(values [][]interface{}, colIdx int) []*json.RawMessage {
+	vector := make([]*json.RawMessage, len(values))
+	for rowIdx, row := range values {
+		if colIdx < len(row) && row[colIdx] != nil {
+			if b, err := json.Marshal(row[colIdx]); err == nil {
+				raw := json.RawMessage(b)
+				vector[rowIdx] = &raw
+			}
+		}
+	}
+	return vector
 }
 
 // parseEsqlDateTime parses a datetime value from ES|QL response
@@ -600,6 +635,9 @@ func toString(value interface{}) (string, bool) {
 			return "true", true
 		}
 		return "false", true
+	case []interface{}:
+		b, err := json.Marshal(v)
+		return string(b), err == nil
 	default:
 		return fmt.Sprintf("%v", value), true
 	}
