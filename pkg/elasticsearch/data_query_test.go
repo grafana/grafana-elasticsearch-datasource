@@ -2164,6 +2164,7 @@ type fakeClient struct {
 	multisearchRequests []*es.MultiSearchRequest
 	executedEsqlQuery   string
 	esqlResponse        *es.EsqlResponse
+	executedEsqlFilter  es.Filter
 }
 
 func TestExecuteElasticsearchDataQuery_EdgeCases(t *testing.T) {
@@ -2283,8 +2284,9 @@ func (c *fakeClient) MultiSearch() *es.MultiSearchRequestBuilder {
 	return c.builder
 }
 
-func (c *fakeClient) ExecuteEsql(query string) (*es.EsqlResponse, error) {
+func (c *fakeClient) ExecuteEsql(query string, filter es.Filter) (*es.EsqlResponse, error) {
 	c.executedEsqlQuery = query
+	c.executedEsqlFilter = filter
 	if c.esqlResponse != nil {
 		return c.esqlResponse, nil
 	}
@@ -2478,6 +2480,60 @@ func TestExecuteElasticsearchDataQuery_EsqlWarningsBecomeFrameNotices(t *testing
 				require.NotNil(t, frame.Meta)
 				require.Equal(t, wantNotices, frame.Meta.Notices)
 			}
+		})
+	}
+}
+
+func TestExecuteElasticsearchDataQuery_EsqlTimeFilter(t *testing.T) {
+	from := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 3, 14, 40, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		query     string
+		timeRange backend.TimeRange
+		want      es.Filter
+	}{
+		{
+			name:      "query without a time WHERE gets the request range",
+			query:     "FROM logs | STATS n = COUNT(*)",
+			timeRange: backend.TimeRange{From: from, To: to},
+			want: &es.RangeFilter{
+				Key:    "@timestamp",
+				Gte:    from.UnixMilli(),
+				Lte:    to.UnixMilli(),
+				Format: es.DateFormatEpochMS,
+			},
+		},
+		{
+			name:      "query with its own time WHERE keeps its own range",
+			query:     `FROM logs | WHERE @timestamp >= "2026-11-01T00:00:00Z" | STATS n = COUNT(*)`,
+			timeRange: backend.TimeRange{From: from, To: to},
+		},
+		{
+			name:  "request without a time range",
+			query: "FROM logs | STATS n = COUNT(*)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newFakeClient()
+			body, err := json.Marshal(map[string]string{"queryType": "esql", "query": tt.query})
+			require.NoError(t, err)
+			dataRequest := backend.QueryDataRequest{
+				Queries: []backend.DataQuery{
+					{
+						JSON:      body,
+						TimeRange: tt.timeRange,
+						RefID:     "A",
+					},
+				},
+			}
+
+			_, err = newElasticsearchDataQuery(context.Background(), c, &dataRequest, log.New(), "").execute()
+			require.NoError(t, err)
+			require.Equal(t, tt.want, c.executedEsqlFilter)
 		})
 	}
 }
