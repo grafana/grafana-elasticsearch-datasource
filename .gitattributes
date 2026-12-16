@@ -1,0 +1,2 @@
+pkg/elasticsearch/client/testdata/search_body_macros.md text eol=lf
+pkg/elasticsearch/testdata/esql_macros.md text eol=lf

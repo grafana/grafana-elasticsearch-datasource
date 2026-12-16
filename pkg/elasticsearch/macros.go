@@ -17,13 +17,15 @@ var esqlMacros = macropro.MacroMap[string]{
 	},
 }
 
+var esqlOptions = []macropro.Option{macropro.WithComments(0)}
+
 // interpolateEsqlQuery expands macros in an ES|QL query. Comment stripping is
 // disabled to keep the query text intact: ES|QL uses // and /* */ comments
 // rather than SQL's --, and Elasticsearch handles them itself.
 func interpolateEsqlQuery(query string, index string) (string, error) {
 	return macropro.Interpolate(query, esqlMacros, macropro.QueryContext[string]{
 		Extra: index,
-	}, macropro.WithComments(0))
+	}, esqlOptions...)
 }
 
 var esqlTimeVariable = regexp.MustCompile(`\$__(?:from|to)\b|\$\{__(?:from|to)(?::date(?::iso|:seconds)?)?\}`)

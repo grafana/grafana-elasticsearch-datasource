@@ -27,6 +27,11 @@ var searchBodyMacros = macropro.MacroMap[struct{}]{
 	},
 }
 
+var searchBodyOptions = []macropro.Option{
+	macropro.WithComments(0),
+	macropro.WithZeroArgMacros("interval", "interval_ms", "interval_msms"),
+}
+
 // interpolateSearchBody expands interval macros in an encoded search request
 // body. Comment stripping is disabled because the body is JSON rather than
 // SQL, and macros must expand wherever they appear, including inside JSON
@@ -42,5 +47,5 @@ func interpolateSearchBody(body string, interval time.Duration) (string, error) 
 	return macropro.Interpolate(body, searchBodyMacros, macropro.QueryContext[struct{}]{
 		Interval:   interval,
 		IntervalMS: intervalMS,
-	}, macropro.WithComments(0), macropro.WithZeroArgMacros("interval", "interval_ms", "interval_msms"))
+	}, searchBodyOptions...)
 }
