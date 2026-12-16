@@ -122,15 +122,24 @@ func (e *elasticsearchDataQuery) executeEsqlQuery(q *Query) (*backend.DataRespon
 	}
 	e.logger.Debug("Executing ES|QL query", "query", query, "refID", q.RefID)
 
-	esqlRes, err := e.client.ExecuteEsql(query)
+	configuredFields := e.client.GetConfiguredFields()
+	var filter es.Filter
+	if !q.TimeRange.From.IsZero() && !q.TimeRange.To.IsZero() && needsEsqlTimeFilter(query, configuredFields.TimeField) {
+		filter = &es.RangeFilter{
+			Key:    configuredFields.TimeField,
+			Gte:    q.TimeRange.From.UnixMilli(),
+			Lte:    q.TimeRange.To.UnixMilli(),
+			Format: es.DateFormatEpochMS,
+		}
+	}
+
+	esqlRes, err := e.client.ExecuteEsql(query, filter)
 	if err != nil {
 		return nil, err
 	}
 
 	// Process the ES|QL response based on the metric type, similar to how
 	// the "code" editor type handles different metric types (logs, raw_data, raw_document, etc.)
-	configuredFields := e.client.GetConfiguredFields()
-
 	if isLogsQuery(q) {
 		return processEsqlLogsResponse(esqlRes, q, configuredFields, e.dataplaneEnabled)
 	} else if isRawDocumentQuery(q) {
