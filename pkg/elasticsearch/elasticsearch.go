@@ -360,10 +360,12 @@ func buildCallResourceRequest(ctx context.Context, req *backend.CallResourceRequ
 		u.RawQuery = "fields=*"
 	}
 
-	request, err := http.NewRequestWithContext(ctx, req.Method, u.String(), bytes.NewBuffer(req.Body))
+	request, err := http.NewRequestWithContext(ctx, req.Method, "/", bytes.NewBuffer(req.Body))
 	if err != nil {
 		return nil, err
 	}
+	// A path that starts with "//" parses as a host, so the URL is set directly.
+	request.URL = u
 
 	if ct := req.GetHTTPHeader("Content-Type"); ct != "" {
 		request.Header.Set("Content-Type", ct)

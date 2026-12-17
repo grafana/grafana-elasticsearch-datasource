@@ -596,13 +596,15 @@ func TestCallResource_URLComposition(t *testing.T) {
 		{name: "root base URL + empty path", baseURL: "", req: backend.CallResourceRequest{Path: "", Method: http.MethodGet}, expectedURL: "/"},
 		{name: "root base URL + cross-cluster path", baseURL: "", req: backend.CallResourceRequest{Path: "ab:c/_mapping", Method: http.MethodGet}, expectedURL: "/ab:c/_mapping"},
 		{name: "root base URL + _field_caps adds fields=*", baseURL: "", req: backend.CallResourceRequest{Path: "_field_caps", Method: http.MethodPost}, expectedURL: "/_field_caps?fields=*"},
+		{name: "root base URL + scheme-relative path keeps the configured host", baseURL: "", req: backend.CallResourceRequest{Path: "//other.example/_mapping", Method: http.MethodGet}, expectedURL: "//other.example/_mapping"},
 	}
 
 	for _, test := range tt {
 		t.Run(test.name, func(t *testing.T) {
-			var gotURL string
+			var gotURL, gotHost string
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotURL = r.URL.RequestURI()
+				gotHost = r.Host
 				w.Header().Set("X-Elastic-Product", "Elasticsearch")
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(`{}`))
@@ -620,6 +622,7 @@ func TestCallResource_URLComposition(t *testing.T) {
 			_ = resp.Body.Close()
 
 			require.Equal(t, test.expectedURL, gotURL)
+			require.Equal(t, ts.Listener.Addr().String(), gotHost)
 		})
 	}
 }
