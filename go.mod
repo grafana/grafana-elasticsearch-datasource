@@ -6,7 +6,7 @@ require (
 	github.com/grafana/dsconfig/schema v0.0.14
 	github.com/grafana/grafana-aws-sdk v1.5.8
 	github.com/grafana/grafana-plugin-sdk-go v0.303.3
-	github.com/grafana/macropro v1.2.0
+	github.com/grafana/macropro v1.3.0
 	github.com/magefile/mage v1.17.2
 	github.com/open-feature/go-sdk v1.20.1
 	github.com/open-feature/go-sdk-contrib/providers/ofrep v0.1.7
