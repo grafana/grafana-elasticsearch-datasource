@@ -2106,6 +2106,7 @@ type fakeClient struct {
 	builder             *es.MultiSearchRequestBuilder
 	multisearchRequests []*es.MultiSearchRequest
 	executedEsqlQuery   string
+	executedEsqlFilter  es.Filter
 }
 
 func TestExecuteElasticsearchDataQuery_EdgeCases(t *testing.T) {
@@ -2225,8 +2226,9 @@ func (c *fakeClient) MultiSearch() *es.MultiSearchRequestBuilder {
 	return c.builder
 }
 
-func (c *fakeClient) ExecuteEsql(query string) (*es.EsqlResponse, error) {
+func (c *fakeClient) ExecuteEsql(query string, filter es.Filter) (*es.EsqlResponse, error) {
 	c.executedEsqlQuery = query
+	c.executedEsqlFilter = filter
 	// Return empty response for tests that don't use ES|QL
 	return &es.EsqlResponse{}, nil
 }
@@ -2266,6 +2268,20 @@ func executeElasticsearchDataQueryWithContext(c es.Client, body string, from, to
 	return query.execute()
 }
 
+func TestExecuteElasticsearchDataQuery_ReplacesEsqlTimeVariables(t *testing.T) {
+	from := time.Date(2018, 5, 15, 17, 50, 0, 0, time.UTC)
+	to := time.Date(2018, 5, 15, 17, 55, 0, 0, time.UTC)
+
+	c := newFakeClient()
+	_, err := executeElasticsearchDataQuery(c, `{
+		"queryType": "esql",
+		"query": "FROM logs-* | WHERE @timestamp >= \"${__from:date:iso}\" AND @timestamp <= \"${__to:date:iso}\""
+	}`, from, to)
+	require.NoError(t, err)
+
+	require.Equal(t, `FROM logs-* | WHERE @timestamp >= "2018-05-15T17:50:00.000Z" AND @timestamp <= "2018-05-15T17:55:00.000Z"`, c.executedEsqlQuery)
+}
+
 func TestExecuteElasticsearchDataQuery_ReplacesEsqlIndexPlaceholder(t *testing.T) {
 	from := time.Date(2018, 5, 15, 17, 50, 0, 0, time.UTC)
 	to := time.Date(2018, 5, 15, 17, 55, 0, 0, time.UTC)
@@ -2293,6 +2309,60 @@ func TestExecuteElasticsearchDataQuery_ReplacesEsqlIndexPlaceholder(t *testing.T
 	require.NoError(t, err)
 
 	require.Equal(t, "FROM logs-* | LIMIT 10", c.executedEsqlQuery)
+}
+
+func TestExecuteElasticsearchDataQuery_EsqlTimeFilter(t *testing.T) {
+	from := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 3, 14, 40, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		query     string
+		timeRange backend.TimeRange
+		want      es.Filter
+	}{
+		{
+			name:      "query without a time WHERE gets the request range",
+			query:     "FROM logs | STATS n = COUNT(*)",
+			timeRange: backend.TimeRange{From: from, To: to},
+			want: &es.RangeFilter{
+				Key:    "@timestamp",
+				Gte:    from.UnixMilli(),
+				Lte:    to.UnixMilli(),
+				Format: es.DateFormatEpochMS,
+			},
+		},
+		{
+			name:      "query with its own time WHERE keeps its own range",
+			query:     `FROM logs | WHERE @timestamp >= "2026-11-01T00:00:00Z" | STATS n = COUNT(*)`,
+			timeRange: backend.TimeRange{From: from, To: to},
+		},
+		{
+			name:  "request without a time range",
+			query: "FROM logs | STATS n = COUNT(*)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newFakeClient()
+			body, err := json.Marshal(map[string]string{"queryType": "esql", "query": tt.query})
+			require.NoError(t, err)
+			dataRequest := backend.QueryDataRequest{
+				Queries: []backend.DataQuery{
+					{
+						JSON:      body,
+						TimeRange: tt.timeRange,
+						RefID:     "A",
+					},
+				},
+			}
+
+			_, err = newElasticsearchDataQuery(context.Background(), c, &dataRequest, log.New(), "").execute()
+			require.NoError(t, err)
+			require.Equal(t, tt.want, c.executedEsqlFilter)
+		})
+	}
 }
 
 func TestRawDSLQuery(t *testing.T) {
