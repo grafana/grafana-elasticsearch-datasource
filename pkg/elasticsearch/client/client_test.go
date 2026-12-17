@@ -532,6 +532,40 @@ func createMultisearchWithMultipleQueriesForTest(t *testing.T, c Client, firstTi
 	return msb.Build()
 }
 
+func TestClient_ExecuteEsql_SendsFilter(t *testing.T) {
+	var requestBody []byte
+	ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		var err error
+		requestBody, err = io.ReadAll(r.Body)
+		require.NoError(t, err)
+		rw.Header().Set("Content-Type", "application/json")
+		_, err = rw.Write([]byte(`{"columns":[{"name":"n","type":"long"}],"values":[[433]]}`))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(ts.Close)
+
+	ds := DatasourceInfo{
+		URL:        ts.URL,
+		HTTPClient: ts.Client(),
+		Database:   "logs",
+	}
+	c, err := NewClient(context.Background(), &ds, log.New())
+	require.NoError(t, err)
+
+	_, err = c.ExecuteEsql("FROM logs | STATS n = COUNT(*)", &RangeFilter{
+		Key:    "@timestamp",
+		Gte:    1796306400000,
+		Lte:    1796308800000,
+		Format: DateFormatEpochMS,
+	})
+	require.NoError(t, err)
+
+	require.JSONEq(t, `{
+		"query": "FROM logs | STATS n = COUNT(*)",
+		"filter": {"range": {"@timestamp": {"gte": 1796306400000, "lte": 1796308800000, "format": "epoch_millis"}}}
+	}`, string(requestBody))
+}
+
 func TestClient_ExecuteEsql_DecodesIntegersExactly(t *testing.T) {
 	var requestPath string
 	var requestBody []byte
@@ -555,7 +589,7 @@ func TestClient_ExecuteEsql_DecodesIntegersExactly(t *testing.T) {
 	c, err := NewClient(context.Background(), &ds, log.New())
 	require.NoError(t, err)
 
-	res, err := c.ExecuteEsql("FROM issue430")
+	res, err := c.ExecuteEsql("FROM issue430", nil)
 	require.NoError(t, err)
 
 	require.Equal(t, "/_query", requestPath)
