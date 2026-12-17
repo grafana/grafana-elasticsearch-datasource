@@ -190,9 +190,12 @@ function toEsqlAdHocPredicate(filter: AdHocVariableFilter, logLevelField?: strin
 
   switch (filter.operator) {
     case '=':
-      return `TO_STRING(${field}) == ${esqlString(rawValue)}`;
+      // Match (`:`) works for keyword, text, long, double, and boolean and
+      // still uses the index. TO_STRING() equality fails on doubles ("504.0"
+      // vs "504") and skips the index.
+      return `${field} : ${esqlString(rawValue)}`;
     case '!=':
-      return `TO_STRING(${field}) != ${esqlString(rawValue)}`;
+      return `NOT ${field} : ${esqlString(rawValue)}`;
     case '<':
     case '>':
     case '<=':
@@ -214,6 +217,14 @@ function esqlField(name: string): string {
 }
 
 function esqlLiteral(value: string): string {
+  if (/^-?(?:0|[1-9]\d*)$/.test(value)) {
+    const n = BigInt(value);
+    if (n > BigInt(Number.MAX_SAFE_INTEGER) || n < BigInt(Number.MIN_SAFE_INTEGER)) {
+      // The ES|QL parser reads unquoted integers as JS numbers, so values past
+      // MAX_SAFE_INTEGER would print rounded (9007199254740993 → 9007199254740992).
+      return `TO_LONG(${esqlString(value)})`;
+    }
+  }
   if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) {
     return value;
   }
