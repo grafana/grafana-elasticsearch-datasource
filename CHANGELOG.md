@@ -1,5 +1,13 @@
 # Changelog
 
+## [12.10.1](https://github.com/grafana/grafana-elasticsearch-datasource/compare/v12.10.0...v12.10.1) (2026-12-18)
+
+
+### 🤖 Continuous Integration
+
+* **pr-title:** don't cancel overlapping runs, so Renovate can automerge ([#531](https://github.com/grafana/grafana-elasticsearch-datasource/issues/531)) ([418302f](https://github.com/grafana/grafana-elasticsearch-datasource/commit/418302f000aa8d901deec8d9cbf6f1667d9b7a7a))
+* **renovate:** turn on the Renovate automerge gate ([#532](https://github.com/grafana/grafana-elasticsearch-datasource/issues/532)) ([77e1622](https://github.com/grafana/grafana-elasticsearch-datasource/commit/77e1622f9cbb1e2cc44bb94d541bcf8add8ef5d6))
+
 ## [12.10.0](https://github.com/grafana/grafana-elasticsearch-datasource/compare/v12.9.7...v12.10.0) (2026-12-16)
 
 
