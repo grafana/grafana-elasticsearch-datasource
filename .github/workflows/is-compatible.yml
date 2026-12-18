@@ -1,10 +1,14 @@
 name: Latest Grafana API compatibility check
-on: [pull_request]
+on:
+  pull_request:
+  merge_group:
 
 permissions: {}
 
 jobs:
   compatibilitycheck:
+    # Runs on merge groups too, so the queue checks the merged code against the
+    # latest Grafana API. It posts no PR comment, so it needs no pull request payload.
     runs-on: ubuntu-latest
     permissions:
       contents: read
