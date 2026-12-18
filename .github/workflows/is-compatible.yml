@@ -7,8 +7,8 @@ permissions: {}
 
 jobs:
   compatibilitycheck:
-    # A skipped job satisfies the required check in merge groups.
-    if: github.event_name == 'pull_request'
+    # Runs on merge groups too, so the queue checks the merged code against the
+    # latest Grafana API. It posts no PR comment, so it needs no pull request payload.
     runs-on: ubuntu-latest
     permissions:
       contents: read
