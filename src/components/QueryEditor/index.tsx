@@ -174,9 +174,9 @@ export const ElasticSearchQueryField = ({
         className={styles.queryTextArea}
         rows={1}
         value={value ?? ''}
-        onChange={(e) => onChange(e.currentTarget.value.replace(/\n/g, ' '))}
+        onChange={(e) => onChange(e.currentTarget.value)}
         onKeyDown={(e) => {
-          // Shift+Enter runs the query (as it did with the previous QueryField) instead of inserting a space.
+          // Shift+Enter runs the query (as it did with the previous QueryField) instead of inserting a newline.
           if (e.key === 'Enter' && e.shiftKey && onRunQuery) {
             e.preventDefault();
             onRunQuery();

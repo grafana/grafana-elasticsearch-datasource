@@ -55,7 +55,7 @@ describe('QueryEditor', () => {
       expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ query: 'status:200' }));
     });
 
-    it('strips newlines from the query regardless of input path (typing Enter, paste, drag-and-drop)', () => {
+    it('preserves newlines in the query regardless of input path (typing Enter, paste, drag-and-drop)', () => {
       const onChange = jest.fn<void, [ElasticsearchDataQuery]>();
       render(<QueryEditor query={buildQuery('')} datasource={datasourceMock} onChange={onChange} onRunQuery={noop} />);
 
@@ -65,7 +65,7 @@ describe('QueryEditor', () => {
       fireEvent.change(queryField, { target: { value: 'status:200\nAND level:error\nAND host:foo' } });
 
       expect(onChange).toHaveBeenCalledWith(
-        expect.objectContaining({ query: 'status:200 AND level:error AND host:foo' })
+        expect.objectContaining({ query: 'status:200\nAND level:error\nAND host:foo' })
       );
     });
 
