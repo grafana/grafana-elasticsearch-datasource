@@ -1920,8 +1920,8 @@ describe('ElasticDatasource', () => {
         [{ key: 'response_status', operator: '=', value: '504', condition: '' }]
       );
       expect(result.query).not.toContain('AND response_status:"504"');
-      expect(result.query).toMatch(/FROM access[\s\S]*WHERE response_status : "504"[\s\S]*STATS/);
-      expect(result.query).toContain('WHERE @timestamp >=');
+      expect(oneLine(result.query)).toMatch(/FROM access[\s\S]*WHERE response_status == 504[\s\S]*STATS/);
+      expect(oneLine(result.query)).toContain('WHERE @timestamp >=');
     });
 
     it('should return malformed query unchanged when parsing fails', () => {

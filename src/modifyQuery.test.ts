@@ -149,12 +149,12 @@ describe('addAdHocFiltersToEsqlQuery', () => {
   it('inserts an equality filter after ROW and before MV_EXPAND', () => {
     const query = addAdHocFiltersToEsqlQuery(rowQuery, [{ key: 'id', operator: '=', value: '2', condition: '' }]);
     expect(query).not.toContain('AND id:"2"');
-    expect(query).toMatch(/ROW[\s\S]*WHERE id : "2"[\s\S]*MV_EXPAND id/);
+    expect(query).toMatch(/ROW[\s\S]*WHERE id == 2[\s\S]*MV_EXPAND id/);
   });
 
   it.each([
-    ['=', 'id : "2"'],
-    ['!=', 'NOT (id : "2")'],
+    ['=', 'id == 2'],
+    ['!=', 'id != 2'],
     ['<', 'id < 2'],
     ['>', 'id > 2'],
     ['<=', 'id <= 2'],
@@ -175,21 +175,21 @@ describe('addAdHocFiltersToEsqlQuery', () => {
     const query = addAdHocFiltersToEsqlQuery('FROM access | STATS COUNT() BY app | LIMIT 10000', [
       { key: 'response_status', operator: '=', value: '504', condition: '' },
     ]);
-    expect(query).toMatch(/FROM access[\s\S]*WHERE response_status : "504"[\s\S]*STATS COUNT\(\)/);
+    expect(query).toMatch(/FROM access[\s\S]*WHERE response_status == 504[\s\S]*STATS COUNT\(\)/);
   });
 
   it('quotes string values and escapes quotes', () => {
     const query = addAdHocFiltersToEsqlQuery('FROM access', [
       { key: 'status', operator: '=', value: 'say "hi"', condition: '' },
     ]);
-    expect(query).toContain('status : "say \\"hi\\""');
+    expect(query).toContain('status == "say \\"hi\\""');
   });
 
   it('quotes field names that are not plain identifiers', () => {
     const query = addAdHocFiltersToEsqlQuery('FROM access', [
       { key: 'field:name', operator: '=', value: 'x', condition: '' },
     ]);
-    expect(query).toContain('`field:name` : "x"');
+    expect(query).toContain('`field:name` == "x"');
   });
 
   it('backtick-quotes ES|QL keyword field names so the WHERE still parses', () => {
@@ -197,16 +197,25 @@ describe('addAdHocFiltersToEsqlQuery', () => {
       { key: 'by', operator: '=', value: 'app', condition: '' },
       { key: 'status', operator: '=', value: 'ok', condition: '' },
     ]);
-    expect(query).toContain('`by` : "app"');
-    expect(query).toContain('status : "ok"');
+    expect(query).toContain('`by` == "app"');
+    expect(query).toContain('status == "ok"');
     expect(query.indexOf('WHERE')).toBeLessThan(query.indexOf('STATS'));
+  });
+
+  it('emits boolean and numeric equality literals without quoting', () => {
+    expect(
+      addAdHocFiltersToEsqlQuery('FROM access', [{ key: 'ok', operator: '=', value: 'true', condition: '' }])
+    ).toContain('ok == TRUE');
+    expect(
+      addAdHocFiltersToEsqlQuery('FROM access', [{ key: 'dbl', operator: '=', value: '504.5', condition: '' }])
+    ).toContain('dbl == 504.5');
   });
 
   it('keeps integer digits that do not fit in a JS number', () => {
     const query = addAdHocFiltersToEsqlQuery('FROM access', [
       { key: 'id', operator: '=', value: '9007199254740993', condition: '' },
     ]);
-    expect(query).toContain('id : "9007199254740993"');
+    expect(query).toContain('id == TO_LONG("9007199254740993")');
     expect(query).not.toContain('9007199254740992');
   });
 
@@ -224,7 +233,7 @@ describe('addAdHocFiltersToEsqlQuery', () => {
       [{ key: 'level', operator: '=', value: 'error', condition: '' }],
       'level_field'
     );
-    expect(query).toContain('level_field : "error"');
+    expect(query).toContain('level_field == "error"');
   });
 
   it('leaves the query unchanged when filters are empty or invalid', () => {

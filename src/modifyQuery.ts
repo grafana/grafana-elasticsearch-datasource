@@ -190,12 +190,13 @@ function toEsqlAdHocPredicate(filter: AdHocVariableFilter, logLevelField?: strin
 
   switch (filter.operator) {
     case '=':
-      // Match (`:`) works for keyword, text, long, double, and boolean and
-      // still uses the index. TO_STRING() equality fails on doubles ("504.0"
-      // vs "504") and skips the index.
-      return `${field} : ${esqlString(rawValue)}`;
+      // Typed `==` matches exact rows on keyword, long, double, and boolean from
+      // ES 8.11 through 9.3 and still uses the index on keyword and numeric
+      // fields. Match (`:`) is a parse error before 8.17, keyword/text only on
+      // 8.17, and on text it matches any word.
+      return `${field} == ${esqlLiteral(rawValue)}`;
     case '!=':
-      return `NOT ${field} : ${esqlString(rawValue)}`;
+      return `${field} != ${esqlLiteral(rawValue)}`;
     case '<':
     case '>':
     case '<=':
@@ -217,6 +218,9 @@ function esqlField(name: string): string {
 }
 
 function esqlLiteral(value: string): string {
+  if (value === 'true' || value === 'false') {
+    return value;
+  }
   if (/^-?(?:0|[1-9]\d*)$/.test(value)) {
     const n = BigInt(value);
     if (n > BigInt(Number.MAX_SAFE_INTEGER) || n < BigInt(Number.MIN_SAFE_INTEGER)) {
