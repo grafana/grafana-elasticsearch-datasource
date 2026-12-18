@@ -7,6 +7,7 @@ on:
       - edited
       - synchronize
       - reopened
+  merge_group:
 
 permissions:
   contents: read
@@ -20,6 +21,9 @@ permissions:
 jobs:
   check-title:
     name: Validate Conventional Commits format
+    # It reads the pull request title, which a merge group event does not carry.
+    # A skipped job satisfies the required check in merge groups.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read

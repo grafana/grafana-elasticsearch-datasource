@@ -1,10 +1,14 @@
 name: Latest Grafana API compatibility check
-on: [pull_request]
+on:
+  pull_request:
+  merge_group:
 
 permissions: {}
 
 jobs:
   compatibilitycheck:
+    # A skipped job satisfies the required check in merge groups.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
