@@ -82,7 +82,7 @@ func processEsqlLogsResponse(response *es.EsqlResponse, target *Query, configure
 	}
 
 	sortedPropNames := sortPropNames(propNames, configuredFields, true)
-	fields := processDocsToDataFrameFields(docs, sortedPropNames, configuredFields)
+	fields := processDocsToDataFrameFields(docs, sortedPropNames, configuredFields, !dataplaneEnabled)
 
 	if dataplaneEnabled {
 		// ES|QL columns have no _source/fields distinction, so all keys are
