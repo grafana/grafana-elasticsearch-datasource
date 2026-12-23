@@ -3,6 +3,7 @@ module github.com/grafana/grafana-elasticsearch-datasource
 go 1.27.5
 
 require (
+	github.com/elastic/go-elasticsearch/v8 v8.19.7
 	github.com/grafana/dsconfig/schema v0.0.14
 	github.com/grafana/grafana-aws-sdk v1.5.8
 	github.com/grafana/grafana-plugin-sdk-go v0.303.3
@@ -40,6 +41,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cheekybits/genny v1.0.0 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.7 // indirect
+	github.com/elastic/elastic-transport-go/v8 v8.9.0 // indirect
 	github.com/emicklei/go-restful/v3 v3.14.0 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
