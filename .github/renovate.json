@@ -1,11 +1,19 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>grafana/grafana-renovate-config//presets/data-sources/base"],
+  "extends": [
+    "github>grafana/grafana-renovate-config//presets/data-sources/base",
+    "github>grafana/grafana-renovate-config//presets/data-sources/renovate-gate"
+  ],
   "packageRules": [
     {
       "description": "Use chore(deps) for all updates so release-please keeps dependency bumps out of the changelog",
       "matchPackageNames": ["*"],
       "semanticCommitType": "chore"
+    },
+    {
+      "description": "Temporary test (remove after one result): let GitHub's native auto-merge merge lock file maintenance PRs, to see whether auto-merge armed by renovate-sh-app uses the code-owner-review ruleset's bypass. See grafana/data-sources#2652",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "platformAutomerge": true
     }
   ],
   "vulnerabilityAlerts": {
