@@ -78,9 +78,7 @@ jobs:
       id-token: write
       pull-requests: read
     with:
-      # Both inputs are required by cd-dev.yml. Keep Go aligned with go.mod
-      # and golangci-lint aligned with the explicit version in the ci job above.
-      go-version: '1.27.5'
+      # Required by cd-dev.yml. Keep it aligned with the version in the ci job above.
       golangci-lint-version: '2.15.0'
       # The backend ships to dev0 per merge through the bundled pipeline
       # (bundled-image.yml), so this job publishes the frontend to the dev catalog
