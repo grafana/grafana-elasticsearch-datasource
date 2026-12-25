@@ -11,12 +11,13 @@ import (
 )
 
 // processDocsToDataFrameFields converts documents to data frame fields
-func processDocsToDataFrameFields(docs []map[string]interface{}, propNames []string, configuredFields es.ConfiguredFields) []*data.Field {
+func processDocsToDataFrameFields(docs []map[string]interface{}, propNames []string, configuredFields es.ConfiguredFields, legacyLogs bool) []*data.Field {
 	size := len(docs)
 	isFilterable := true
 	allFields := make([]*data.Field, len(propNames))
 	timeString := ""
 	timeStringOk := false
+	needBody := legacyLogs
 
 	for propNameIdx, propName := range propNames {
 		// Special handling for time field
@@ -52,6 +53,13 @@ func processDocsToDataFrameFields(docs []map[string]interface{}, propNames []str
 		}
 
 		propNameValue := findTheFirstNonNilDocValueForPropName(docs, propName)
+		// A typed field drops array cells, so a column with any array is JSON. Legacy logs frames
+		// keep their first string field typed, because Grafana drops a frame without a string body.
+		if _, isString := propNameValue.(string); needBody && isString {
+			needBody = false
+		} else if docsHoldArray(docs, propName) {
+			propNameValue = nil
+		}
 		switch propNameValue.(type) {
 		// We are checking for default data types values (float64, int, bool, string)
 		// and default to json.RawMessage if we cannot find any of them
@@ -81,6 +89,15 @@ func processDocsToDataFrameFields(docs []map[string]interface{}, propNames []str
 	}
 
 	return allFields
+}
+
+func docsHoldArray(docs []map[string]interface{}, propName string) bool {
+	for _, doc := range docs {
+		if _, ok := doc[propName].([]interface{}); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // findTheFirstNonNilDocValueForPropName finds the first non-nil value for propName in docs.
