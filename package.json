@@ -93,6 +93,6 @@
   },
   "packageManager": "npm@12.2.3",
   "overrides": {
-    "basic-ftp": "6.2.6"
+    "basic-ftp": "6.2.8"
   }
 }
