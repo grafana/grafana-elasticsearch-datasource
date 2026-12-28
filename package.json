@@ -86,7 +86,7 @@
     "@grafana/runtime": "13.4.0",
     "@grafana/schema": "13.4.0",
     "@grafana/ui": "13.4.0",
-    "@reduxjs/toolkit": "2.16.0",
+    "@reduxjs/toolkit": "2.17.0",
     "lucene": "2.1.1",
     "react": "18.3.1",
     "react-dom": "18.3.1"
