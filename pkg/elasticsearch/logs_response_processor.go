@@ -128,7 +128,7 @@ func (p *logsResponseProcessor) processLogsResponse(res *es.SearchResponse, targ
 	}
 
 	sortedPropNames := sortPropNames(propNames, configuredFields, true)
-	fields := processDocsToDataFrameFields(docs, sortedPropNames, configuredFields)
+	fields := processDocsToDataFrameFields(docs, sortedPropNames, configuredFields, !dataplaneEnabled)
 
 	if dataplaneEnabled {
 		canonical := buildLogLinesCanonicalFields(docs, rowIDs, configuredFields, metadataKeys)
